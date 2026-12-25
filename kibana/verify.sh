@@ -16,6 +16,12 @@ LABEL_BROTLI="$(docker image inspect --format '{{index .Config.Labels "org.brotl
 
 EXPECTED_NODE="${2:-${EXPECTED_NODE:-${LABEL_NODE:-20.19.2}}}"
 EXPECTED_BROTLI="${3:-${EXPECTED_BROTLI:-${LABEL_BROTLI:-1.1.1}}}"
+case "${EXPECTED_BROTLI}" in
+    1.0.[0-9]|1.1.0|1.2.0)
+        echo "FAIL: Brotli ${EXPECTED_BROTLI} is affected by CVE-2026-111497 (fixed in 1.0.10, 1.1.1, 1.2.1)" >&2
+        exit 1
+        ;;
+esac
 EXPECTED_KIBANA="${4:-${EXPECTED_KIBANA:-${LABEL_KIBANA:-7.17.29}}}"
 
 NODE_BIN="$(docker run --rm --entrypoint /bin/bash "${IMAGE_TAG}" -c '

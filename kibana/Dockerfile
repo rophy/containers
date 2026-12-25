@@ -51,6 +51,11 @@ WORKDIR /build/node
 RUN CC=gcc-10 CXX=g++-10 ./configure --with-intl=full-icu \
     && CPUS="$(nproc)" \
     && MEM_MB="$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)" \
+    && for f in /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory/memory.limit_in_bytes; do \
+         if [ -r "$f" ]; then \
+           MEM_MB="$(awk -v host="${MEM_MB}" '{ if ($1 ~ /^[0-9]+$/) { mb = int($1 / 1048576); if (mb > 0 && mb < host) host = mb } } END { print host }' "$f")"; \
+         fi; \
+       done \
     && MAX_MEM_JOBS="$(( MEM_MB / 1800 ))" \
     && if [ "${MAX_MEM_JOBS}" -lt 1 ]; then MAX_MEM_JOBS=1; fi \
     && if [ -n "${BUILD_JOBS}" ]; then JOBS="${BUILD_JOBS}"; \
