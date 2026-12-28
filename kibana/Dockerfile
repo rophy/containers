@@ -68,7 +68,7 @@ RUN CC=gcc-10 CXX=g++-10 ./configure --with-intl=full-icu \
 
 FROM builder AS form-data-builder
 
-ARG FORM_DATA_VERSION=4.0.7
+ARG FORM_DATA_VERSION
 
 WORKDIR /tmp/form-data-stage
 RUN set -eu; \
@@ -118,10 +118,10 @@ ARG KIBANA_VERSION
 ARG NODE_VERSION
 ARG BROTLI_VERSION
 ARG NODE_BIN_PATH=/usr/share/kibana/node/bin/node
-ARG FORM_DATA_VERSION=4.0.7
+ARG FORM_DATA_VERSION
 
-LABEL org.opencontainers.image.title="Kibana ${KIBANA_VERSION} (CVE-2026-111497 Brotli & CVE-2025-7783 form-data patched)" \
-      org.opencontainers.image.description="Kibana ${KIBANA_VERSION} with Node.js ${NODE_VERSION} (Google Brotli ${BROTLI_VERSION}, CVE-2026-111497) and form-data ${FORM_DATA_VERSION} (CVE-2025-7783)" \
+LABEL org.opencontainers.image.title="Kibana ${KIBANA_VERSION} (CVE-2026-111497 / CVE-2025-7783 patched)" \
+      org.opencontainers.image.description="Kibana ${KIBANA_VERSION} with Node.js ${NODE_VERSION} (Google Brotli ${BROTLI_VERSION}, CVE-2026-111497); form-data=${FORM_DATA_VERSION:-unchanged} (CVE-2025-7783)" \
       com.elastic.kibana.version="${KIBANA_VERSION}" \
       org.nodejs.version="${NODE_VERSION}" \
       org.brotli.version="${BROTLI_VERSION}" \
@@ -136,23 +136,33 @@ RUN --mount=from=form-data-builder,source=/tmp/form-data-stage,target=/mnt/form-
       TARGET_MAJOR="${FORM_DATA_VERSION%%.*}"; \
       DIRS="$(find /usr/share/kibana -type d -path '*/node_modules/form-data' -prune -print)"; \
       if [ -z "${DIRS}" ]; then \
-        echo "INFO: No node_modules/form-data found under /usr/share/kibana; skipping form-data patch."; \
-      else \
-        printf '%s\n' "${DIRS}" | while IFS= read -r dir; do \
-          [ -n "${dir}" ] || continue; \
-          CURR_VER="$("${NODE_BIN_PATH}" -p "require('${dir}/package.json').version")"; \
-          CURR_MAJOR="${CURR_VER%%.*}"; \
-          if [ "${CURR_MAJOR}" != "${TARGET_MAJOR}" ]; then \
-            echo "ERROR: refusing to replace ${dir} (${CURR_VER}) with incompatible major version ${FORM_DATA_VERSION}" >&2; \
-            exit 1; \
-          fi; \
-          rm -rf "${dir}"; \
-          cp -r /mnt/form-data/form-data "${dir}"; \
-          chown -R kibana:root "${dir}"; \
-          chmod -R u=rwX,g=rwX,o=rX "${dir}"; \
-          echo "Patched ${dir}: ${CURR_VER} -> ${FORM_DATA_VERSION}"; \
-        done; \
+        echo "ERROR: FORM_DATA_VERSION=${FORM_DATA_VERSION} requested, but no node_modules/form-data found under /usr/share/kibana (set FORM_DATA_VERSION=\"\" to skip)" >&2; \
+        exit 1; \
       fi; \
+      printf '%s\n' "${DIRS}" | while IFS= read -r dir; do \
+        [ -n "${dir}" ] || continue; \
+        CURR_VER="$("${NODE_BIN_PATH}" -p "require('${dir}/package.json').version")"; \
+        CURR_MAJOR="${CURR_VER%%.*}"; \
+        if [ "${CURR_MAJOR}" != "${TARGET_MAJOR}" ]; then \
+          echo "ERROR: refusing to replace ${dir} (${CURR_VER}) with incompatible major version ${FORM_DATA_VERSION}" >&2; \
+          exit 1; \
+        fi; \
+        CMP="$("${NODE_BIN_PATH}" -e " \
+          const parse = v => v.split('-')[0].split('.').map(n => parseInt(n, 10) || 0); \
+          const a = parse(process.argv[1]), b = parse(process.argv[2]); \
+          for (let i = 0; i < 3; i++) { if (a[i] !== b[i]) { console.log(a[i] < b[i] ? -1 : 1); process.exit(0); } } \
+          console.log(0); \
+        " "${CURR_VER}" "${FORM_DATA_VERSION}")"; \
+        if [ "${CMP}" -ge 0 ]; then \
+          echo "Keeping ${dir}: ${CURR_VER} (>= ${FORM_DATA_VERSION})"; \
+          continue; \
+        fi; \
+        rm -rf "${dir}"; \
+        cp -r /mnt/form-data/form-data "${dir}"; \
+        chown -R kibana:root "${dir}"; \
+        chmod -R u=rwX,g=rwX,o=rX "${dir}"; \
+        echo "Patched ${dir}: ${CURR_VER} -> ${FORM_DATA_VERSION}"; \
+      done; \
     fi
 
 USER kibana

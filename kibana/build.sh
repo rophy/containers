@@ -66,29 +66,20 @@ fi
 NODE_INFO="$("${NODE_BIN}" -p "[process.versions.node, process.versions.brotli, process.arch].join(\"|\")")"
 IFS="|" read -r NODE_VER BROTLI_VER NODE_ARCH <<< "${NODE_INFO}"
 ORIG_FORM_DATA=""
-FORM_DATA_DIRS="$(find /usr/share/kibana -type d -path "*/node_modules/form-data" -prune -print | sort || true)"
+FORM_DATA_DIRS="$(find /usr/share/kibana -type d -path "*/node_modules/form-data" -prune -print | sort)"
 if [ -n "${FORM_DATA_DIRS}" ]; then
-    FORM_DATA_VERSIONS=""
-    FORM_DATA_MAJORS=""
-    while IFS= read -r fd_dir; do
+    RAW_VERSIONS="$(while IFS= read -r fd_dir; do
         [ -n "${fd_dir}" ] || continue
-        fd_ver="$("${NODE_BIN}" -p "require(\"${fd_dir}/package.json\").version")"
-        fd_major="${fd_ver%%.*}"
-        if ! printf "%s\n" "${FORM_DATA_VERSIONS}" | grep -Fxq "${fd_ver}"; then
-            FORM_DATA_VERSIONS="${FORM_DATA_VERSIONS:+${FORM_DATA_VERSIONS}
-}${fd_ver}"
-        fi
-        if ! printf "%s\n" "${FORM_DATA_MAJORS}" | grep -Fxq "${fd_major}"; then
-            FORM_DATA_MAJORS="${FORM_DATA_MAJORS:+${FORM_DATA_MAJORS}
-}${fd_major}"
-        fi
-    done <<< "${FORM_DATA_DIRS}"
-    MAJOR_COUNT="$(printf "%s\n" "${FORM_DATA_MAJORS}" | grep -c . || true)"
+        "${NODE_BIN}" -p "require(\"${fd_dir}/package.json\").version"
+    done <<< "${FORM_DATA_DIRS}")"
+    FORM_DATA_VERSIONS="$(printf "%s\n" "${RAW_VERSIONS}" | sort -Vu)"
+    FORM_DATA_MAJORS="$(printf "%s\n" "${FORM_DATA_VERSIONS}" | cut -d. -f1 | sort -u)"
+    MAJOR_COUNT="$(printf "%s\n" "${FORM_DATA_MAJORS}" | grep -c .)"
     if [ "${MAJOR_COUNT}" -gt 1 ]; then
         echo "ERROR: multiple form-data major versions found under /usr/share/kibana: $(printf "%s\n" "${FORM_DATA_VERSIONS}" | tr "\n" " ")" >&2
         exit 1
     fi
-    ORIG_FORM_DATA="$(printf "%s\n" "${FORM_DATA_VERSIONS}" | sort -V | sed -n "1p")"
+    ORIG_FORM_DATA="$(printf "%s\n" "${FORM_DATA_VERSIONS}" | sed -n "1p")"
 fi
 echo "OS_ID=${ID}"
 echo "OS_VERSION_ID=${VERSION_ID}"
@@ -162,8 +153,8 @@ if [ -z "${FORM_DATA_VERSION+set}" ]; then
             FORM_DATA_VERSION="2.5.7"
             ;;
         0.*|1.*)
-            echo "ERROR: Detected form-data version '${DETECTED_ORIG_FORM_DATA}' in ${BASE_IMAGE} requires manual mapping for CVE-2025-7783." >&2
-            echo "Re-run with FORM_DATA_VERSION=<version> (or FORM_DATA_VERSION=\"\" to skip)." >&2
+            echo "ERROR: Detected form-data version '${DETECTED_ORIG_FORM_DATA}' in ${BASE_IMAGE} has no same-major fix for CVE-2025-7783, and cross-major replacement is refused by Dockerfile." >&2
+            echo "Re-run with FORM_DATA_VERSION=\"\" to skip form-data patching, or evaluate upgrading Kibana." >&2
             exit 1
             ;;
         *)

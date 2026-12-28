@@ -1,10 +1,26 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+is_vulnerable_form_data() {
+    case "$1" in
+        0.*|1.*|2.[0-4].*|2.5.[0-3]|3.0.[0-3]|4.0.[0-3]) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
 DEFAULT_KIBANA="${EXPECTED_KIBANA:-7.17.29}"
 DEFAULT_BROTLI="${EXPECTED_BROTLI:-1.1.1}"
-DEFAULT_FORM_DATA="${EXPECTED_FORM_DATA:-4.0.7}"
-IMAGE_TAG="${1:-kibana:${DEFAULT_KIBANA}-brotli-${DEFAULT_BROTLI}-form-data-${DEFAULT_FORM_DATA}}"
+if [ "${EXPECTED_FORM_DATA+set}" = "set" ]; then
+    DEFAULT_FORM_DATA="${EXPECTED_FORM_DATA}"
+else
+    DEFAULT_FORM_DATA="4.0.7"
+fi
+if [ -n "${DEFAULT_FORM_DATA}" ] && [ "${DEFAULT_FORM_DATA}" != "none" ]; then
+    DEFAULT_IMAGE_TAG="kibana:${DEFAULT_KIBANA}-brotli-${DEFAULT_BROTLI}-form-data-${DEFAULT_FORM_DATA}"
+else
+    DEFAULT_IMAGE_TAG="kibana:${DEFAULT_KIBANA}-brotli-${DEFAULT_BROTLI}"
+fi
+IMAGE_TAG="${1:-${DEFAULT_IMAGE_TAG}}"
 
 if ! docker image inspect "${IMAGE_TAG}" >/dev/null 2>&1; then
     echo "Image '${IMAGE_TAG}' not found locally; pulling..."
@@ -33,15 +49,13 @@ elif [ "${EXPECTED_FORM_DATA+set}" = "set" ]; then
 elif [ "${HAS_LABEL_FORM_DATA}" = "yes" ]; then
     EXPECTED_FORM_DATA="${LABEL_FORM_DATA}"
 else
-    EXPECTED_FORM_DATA="4.0.7"
+    EXPECTED_FORM_DATA="${DEFAULT_FORM_DATA}"
 fi
-if [ -n "${EXPECTED_FORM_DATA}" ]; then
-    case "${EXPECTED_FORM_DATA}" in
-        0.*|1.*|2.[0-4].*|2.5.[0-3]|3.0.[0-3]|4.0.[0-3])
-            echo "FAIL: form-data ${EXPECTED_FORM_DATA} is affected by CVE-2025-7783 (fixed in 2.5.4+, 3.0.4+, 4.0.4+)" >&2
-            exit 1
-            ;;
-    esac
+if [ -n "${EXPECTED_FORM_DATA}" ] && [ "${EXPECTED_FORM_DATA}" != "none" ]; then
+    if is_vulnerable_form_data "${EXPECTED_FORM_DATA}"; then
+        echo "FAIL: form-data ${EXPECTED_FORM_DATA} is affected by CVE-2025-7783 (fixed in 2.5.4+, 3.0.4+, 4.0.4+)" >&2
+        exit 1
+    fi
 fi
 
 NODE_BIN="$(docker run --rm --entrypoint /bin/bash "${IMAGE_TAG}" -c '
@@ -60,7 +74,7 @@ if [ -z "${NODE_BIN}" ]; then
 fi
 
 echo "=== Verifying ${IMAGE_TAG} ==="
-echo "Expected: Kibana=${EXPECTED_KIBANA}, Node=${EXPECTED_NODE}, Brotli=${EXPECTED_BROTLI}, form-data=${EXPECTED_FORM_DATA:-none}"
+echo "Expected: Kibana=${EXPECTED_KIBANA}, Node=${EXPECTED_NODE}, Brotli=${EXPECTED_BROTLI}, form-data=${EXPECTED_FORM_DATA:-any-safe-or-absent}"
 echo "Node binary: ${NODE_BIN}"
 echo ""
 
@@ -117,10 +131,10 @@ echo "--- [3/6] form-data (CVE-2025-7783) remediation & functional check ---"
 docker run --rm \
     -e "EXPECTED_FORM_DATA=${EXPECTED_FORM_DATA}" \
     -e "NODE_BIN=${NODE_BIN}" \
-    --entrypoint /bin/bash "${IMAGE_TAG}" -c '
+    --entrypoint /bin/bash "${IMAGE_TAG}" -c "$(declare -f is_vulnerable_form_data)"$'\n''
 set -euo pipefail
-PKGS="$(find /usr/share/kibana -type f -path "*/node_modules/form-data/package.json" | sort || true)"
-if [ -z "${EXPECTED_FORM_DATA}" ]; then
+PKGS="$(find /usr/share/kibana -type f -path "*/node_modules/form-data/package.json" | sort)"
+if [ "${EXPECTED_FORM_DATA}" = "none" ]; then
     if [ -n "${PKGS}" ]; then
         echo "FAIL: expected no form-data packages under /usr/share/kibana, found:"
         echo "${PKGS}"
@@ -131,6 +145,10 @@ if [ -z "${EXPECTED_FORM_DATA}" ]; then
 fi
 
 if [ -z "${PKGS}" ]; then
+    if [ -z "${EXPECTED_FORM_DATA}" ]; then
+        echo "PASS: no form-data packages found under /usr/share/kibana"
+        exit 0
+    fi
     echo "FAIL: expected form-data ${EXPECTED_FORM_DATA}, but no node_modules/form-data found under /usr/share/kibana"
     exit 1
 fi
@@ -141,16 +159,28 @@ while IFS= read -r pkg; do
     fd_js="${dir}/lib/form_data.js"
     actual_ver="$("${NODE_BIN}" -p "require(\"${pkg}\").version")"
     echo "Found ${dir} (version=${actual_ver})"
-    if [ "${actual_ver}" != "${EXPECTED_FORM_DATA}" ]; then
-        echo "FAIL: expected form-data ${EXPECTED_FORM_DATA} at ${dir}, got ${actual_ver}"
+    if is_vulnerable_form_data "${actual_ver}"; then
+        echo "FAIL: form-data ${actual_ver} at ${dir} is affected by CVE-2025-7783"
         exit 1
     fi
-    case "${actual_ver}" in
-        0.*|1.*|2.[0-4].*|2.5.[0-3]|3.0.[0-3]|4.0.[0-3])
-            echo "FAIL: form-data ${actual_ver} at ${dir} is affected by CVE-2025-7783"
+    if [ -n "${EXPECTED_FORM_DATA}" ]; then
+        actual_major="${actual_ver%%.*}"
+        expected_major="${EXPECTED_FORM_DATA%%.*}"
+        if [ "${actual_major}" != "${expected_major}" ]; then
+            echo "FAIL: expected form-data major ${expected_major} (${EXPECTED_FORM_DATA}) at ${dir}, got ${actual_ver}"
             exit 1
-            ;;
-    esac
+        fi
+        cmp="$("${NODE_BIN}" -e "
+            const parse = v => v.split(\"-\")[0].split(\".\").map(n => parseInt(n, 10) || 0);
+            const a = parse(process.argv[1]), b = parse(process.argv[2]);
+            for (let i = 0; i < 3; i++) { if (a[i] !== b[i]) { console.log(a[i] < b[i] ? -1 : 1); process.exit(0); } }
+            console.log(0);
+        " "${actual_ver}" "${EXPECTED_FORM_DATA}")"
+        if [ "${cmp}" -lt 0 ]; then
+            echo "FAIL: expected form-data >= ${EXPECTED_FORM_DATA} at ${dir}, got ${actual_ver}"
+            exit 1
+        fi
+    fi
     if [ ! -f "${fd_js}" ]; then
         echo "FAIL: missing ${fd_js}"
         exit 1
@@ -163,13 +193,12 @@ while IFS= read -r pkg; do
         echo "FAIL: ${fd_js} does not reference crypto"
         exit 1
     fi
-    for check_file in "${pkg}" "${fd_js}"; do
-        owner="$(stat -c "%U:%G" "${check_file}")"
-        if [ "${owner}" != "kibana:root" ]; then
-            echo "FAIL: expected kibana:root ownership on ${check_file}, got ${owner}"
-            exit 1
-        fi
-    done
+    BAD_OWNERS="$(find "${dir}" \( ! -user kibana -o ! -group root \) -print | sed -n "1,5p")"
+    if [ -n "${BAD_OWNERS}" ]; then
+        echo "FAIL: non-kibana:root ownership found under ${dir}:"
+        echo "${BAD_OWNERS}"
+        exit 1
+    fi
     "${NODE_BIN}" -e "
         const fs = require(\"fs\");
         const FormData = require(\"${dir}\");
@@ -188,7 +217,17 @@ while IFS= read -r pkg; do
             process.exit(1);
         }
         if (fs.existsSync(\"/usr/share/kibana/node_modules/axios\")) {
-            require(\"/usr/share/kibana/node_modules/axios\");
+            const axiosMod = require(\"/usr/share/kibana/node_modules/axios\");
+            const axios = typeof axiosMod.create === \"function\" ? axiosMod : axiosMod.default;
+            const headers = f1.getHeaders();
+            if (!axios || typeof axios.create !== \"function\" || !headers[\"content-type\"] || !headers[\"content-type\"].includes(b1)) {
+                console.error(\"FAIL: axios/FormData compatibility check failed\");
+                process.exit(1);
+            }
+            axios.create({ headers });
+            console.log(\"PASS: axios compatibility check OK\");
+        } else {
+            console.log(\"INFO: /usr/share/kibana/node_modules/axios not present; skipping axios compatibility check\");
         }
         console.log(\"PASS: form-data functional check OK (boundary=\" + b1 + \")\");
     "

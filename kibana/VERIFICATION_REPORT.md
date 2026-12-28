@@ -14,8 +14,8 @@
 | 建置時間 | `2026-12-28T14:12:23+08:00`（`2026-12-28T06:12:23Z`；Node.js 20.19.2 / Brotli 1.1.1 原建於 `2026-12-20T11:28:14Z`，本次本地快速驗證透過暫存 Dockerfile 複用該 pre-built binary 套用 `form-data@4.0.7`；正式 `kibana/Dockerfile` 仍維持完整原始碼建置） |
 | 目標映像檔（本地建置） | `kibana:7.17.29-brotli-1.1.1-form-data-4.0.7` |
 | CI 推送命名規則（GHCR） | `ghcr.io/<owner>/containers/kibana:YYYYMMDD-<sha>`（依 `.github/workflows/container-build.yaml`） |
-| 目標映像檔 ID | `sha256:87baacdbca02d110f1895543aed4798f2c8f2cafe97f01b40f46e6053f659752` |
-| 映像檔大小 | `1.56GB`（`1559736901` bytes；基底 `docker.elastic.co/kibana/kibana:7.17.29` 為 `1.42GB`） |
+| 目標映像檔 ID | `sha256:e2c5beaadb6cd2d789d4371d95f015bc793f5653a450ca94c4e451c415759c48` |
+| 映像檔大小 | `1.56GB`（`1559737482` bytes；基底 `docker.elastic.co/kibana/kibana:7.17.29` 為 `1.42GB`） |
 | 基底映像檔 | `docker.elastic.co/kibana/kibana:7.17.29` |
 | 基底映像檔 Digest | `docker.elastic.co/kibana/kibana@sha256:7260d867c2513154817d1709bdb17e8bc6bfe5e00c85e10556d2be0f71309bcf` |
 | 目標架構 / 作業系統 | `linux/amd64`（Ubuntu 20.04.6 LTS `focal`） |
@@ -62,7 +62,15 @@
 docker run --rm --entrypoint /bin/bash docker.elastic.co/kibana/kibana:8.19.26 -c '
   NODE_BIN=/usr/share/kibana/node/glibc-217/bin/node
   [ -x "$NODE_BIN" ] || NODE_BIN=/usr/share/kibana/node/bin/node
-  "$NODE_BIN" -p "({ node: process.versions.node, brotli: process.versions.brotli })"
+  "$NODE_BIN" -e "
+    const fs = require(\"fs\");
+    const pkgPath = \"/usr/share/kibana/node_modules/form-data/package.json\";
+    const jsPath = \"/usr/share/kibana/node_modules/form-data/lib/form_data.js\";
+    const formData = fs.existsSync(pkgPath)
+      ? { version: require(pkgPath).version, hasMathRandom: fs.readFileSync(jsPath, \"utf8\").includes(\"Math.random\") }
+      : \"not installed\";
+    console.log({ node: process.versions.node, brotli: process.versions.brotli, formData });
+  "
 '
 ```
 
@@ -118,20 +126,21 @@ Node binary: /usr/share/kibana/node/bin/node
 PASS: version check OK
 
 --- [2/6] Dynamic linking & zlib Brotli functional check ---
-	linux-vdso.so.1 (0x00007de8d7926000)
-	libdl.so.2 => /lib/x86_64-linux-gnu/libdl.so.2 (0x00007de8d242f000)
-	libstdc++.so.6 => /lib/x86_64-linux-gnu/libstdc++.so.6 (0x00007de8d224d000)
-	libm.so.6 => /lib/x86_64-linux-gnu/libm.so.6 (0x00007de8d20fe000)
-	libgcc_s.so.1 => /lib/x86_64-linux-gnu/libgcc_s.so.1 (0x00007de8d20e3000)
-	libpthread.so.0 => /lib/x86_64-linux-gnu/libpthread.so.0 (0x00007de8d20c0000)
-	libc.so.6 => /lib/x86_64-linux-gnu/libc.so.6 (0x00007de8d1ece000)
-	/lib64/ld-linux-x86-64.so.2 (0x00007de8d7928000)
+	linux-vdso.so.1 (0x000072642d790000)
+	libdl.so.2 => /lib/x86_64-linux-gnu/libdl.so.2 (0x0000726428299000)
+	libstdc++.so.6 => /lib/x86_64-linux-gnu/libstdc++.so.6 (0x00007264280b7000)
+	libm.so.6 => /lib/x86_64-linux-gnu/libm.so.6 (0x0000726427f68000)
+	libgcc_s.so.1 => /lib/x86_64-linux-gnu/libgcc_s.so.1 (0x0000726427f4d000)
+	libpthread.so.0 => /lib/x86_64-linux-gnu/libpthread.so.0 (0x0000726427f2a000)
+	libc.so.6 => /lib/x86_64-linux-gnu/libc.so.6 (0x0000726427d38000)
+	/lib64/ld-linux-x86-64.so.2 (0x000072642d792000)
 PASS: ldd check OK (no missing libraries)
 zlib brotli OK
 
 --- [3/6] form-data (CVE-2025-7783) remediation & functional check ---
 Found /usr/share/kibana/node_modules/form-data (version=4.0.7)
-PASS: form-data functional check OK (boundary=--------------------------b1d36eb8f02584e2eba16ad3)
+PASS: axios compatibility check OK
+PASS: form-data functional check OK (boundary=--------------------------e27063cebfe72b1ffafcb735)
 
 --- [4/6] File permissions, ownership & runtime user check ---
 Default container user: kibana
@@ -152,7 +161,7 @@ INFO: Skipping live /api/status smoke test (ELASTICSEARCH_HOSTS is unset).
 === All checks PASSED for kibana:7.17.29-brotli-1.1.1-form-data-4.0.7 ===
 ```
 
-> **負向驗證**：對僅修補 Brotli 尚未修補 `form-data` 之 `kibana:7.17.29-brotli-1.1.1` 執行 `./kibana/verify.sh kibana:7.17.29-brotli-1.1.1`，如預期於 `[3/6]` 失敗退出（`exit 1`）：`FAIL: expected form-data 4.0.7 at /usr/share/kibana/node_modules/form-data, got 4.0.0`。
+> **負向驗證**：對僅修補 Brotli 尚未修補 `form-data` 之 `kibana:7.17.29-brotli-1.1.1` 執行 `./kibana/verify.sh kibana:7.17.29-brotli-1.1.1`，如預期於 `[3/6]` 失敗退出（`exit 1`）：`FAIL: form-data 4.0.0 at /usr/share/kibana/node_modules/form-data is affected by CVE-2025-7783`。
 > **備註**：本驗證環境未提供測試用 Elasticsearch，因此即時 `/api/status` 冒煙測試未執行。可於具備 ES 之環境執行 `ELASTICSEARCH_HOSTS=http://<es-host>:9200 ./kibana/verify.sh` 補測。
 
 ---
