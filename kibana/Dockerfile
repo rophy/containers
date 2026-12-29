@@ -3,6 +3,7 @@ ARG BUILDER_IMAGE=ubuntu:20.04
 ARG NODE_VERSION=20.19.2
 ARG BROTLI_VERSION=1.1.1
 ARG NODE_BIN_PATH=/usr/share/kibana/node/bin/node
+ARG FORM_DATA_VERSION=4.0.7
 
 FROM ${BUILDER_IMAGE} AS builder
 
@@ -65,19 +66,103 @@ RUN CC=gcc-10 CXX=g++-10 ./configure --with-intl=full-icu \
     && make -j"${JOBS}" BUILDTYPE=Release \
     && ./out/Release/node -e "if (process.versions.node !== '${NODE_VERSION}' || process.versions.brotli !== '${BROTLI_VERSION}') { console.error(process.versions); process.exit(1); }"
 
+FROM builder AS form-data-builder
+
+ARG FORM_DATA_VERSION
+
+WORKDIR /tmp/form-data-stage
+RUN set -eu; \
+    if [ -n "${FORM_DATA_VERSION}" ]; then \
+      export PATH="/build/node/out/Release:${PATH}"; \
+      NODE="/build/node/out/Release/node"; \
+      NPM="/build/node/deps/npm/bin/npm-cli.js"; \
+      mkdir -p /tmp/form-data-stage/form-data; \
+      "${NODE}" "${NPM}" pack --silent --fetch-retries=5 --fetch-retry-mintimeout=2000 "form-data@${FORM_DATA_VERSION}"; \
+      tar -xzf "form-data-${FORM_DATA_VERSION}.tgz" --strip-components=1 -C /tmp/form-data-stage/form-data; \
+      rm -f "form-data-${FORM_DATA_VERSION}.tgz"; \
+      cd /tmp/form-data-stage/form-data; \
+      "${NODE}" "${NPM}" install --omit=dev --no-audit --no-fund --no-package-lock --ignore-scripts --fetch-retries=5 --fetch-retry-mintimeout=2000; \
+      "${NODE}" -e " \
+        const fs = require('fs'); \
+        const FormData = require('/tmp/form-data-stage/form-data'); \
+        const pkg = require('/tmp/form-data-stage/form-data/package.json'); \
+        if (pkg.version !== '${FORM_DATA_VERSION}') { \
+          console.error('Expected form-data ' + '${FORM_DATA_VERSION}' + ', got ' + pkg.version); \
+          process.exit(1); \
+        } \
+        const src = fs.readFileSync('/tmp/form-data-stage/form-data/lib/form_data.js', 'utf8'); \
+        if (src.includes('Math.random')) { \
+          console.error('FAIL: form_data.js still contains Math.random'); \
+          process.exit(1); \
+        } \
+        const f1 = new FormData(); \
+        const f2 = new FormData(); \
+        if (!f1.getBoundary() || f1.getBoundary() === f2.getBoundary()) { \
+          console.error('FAIL: form-data boundary check failed'); \
+          process.exit(1); \
+        } \
+        f1.append('field', 'value'); \
+        if (!f1.getBuffer().toString('utf8').includes('value')) { \
+          console.error('FAIL: form-data getBuffer check failed'); \
+          process.exit(1); \
+        } \
+        console.log('Verified staged form-data@' + pkg.version + ' boundary=' + f1.getBoundary()); \
+      "; \
+    else \
+      mkdir -p /tmp/form-data-stage; \
+    fi
+
 FROM docker.elastic.co/kibana/kibana:${KIBANA_VERSION}
 
 ARG KIBANA_VERSION
 ARG NODE_VERSION
 ARG BROTLI_VERSION
 ARG NODE_BIN_PATH=/usr/share/kibana/node/bin/node
+ARG FORM_DATA_VERSION
 
-LABEL org.opencontainers.image.title="Kibana ${KIBANA_VERSION} (CVE-2026-111497 Brotli patched)" \
-      org.opencontainers.image.description="Kibana ${KIBANA_VERSION} with Node.js ${NODE_VERSION} rebuilt against Google Brotli ${BROTLI_VERSION} to remediate CVE-2026-111497" \
+LABEL org.opencontainers.image.title="Kibana ${KIBANA_VERSION} (CVE-2026-111497 / CVE-2025-7783 patched)" \
+      org.opencontainers.image.description="Kibana ${KIBANA_VERSION} with Node.js ${NODE_VERSION} (Google Brotli ${BROTLI_VERSION}, CVE-2026-111497); form-data=${FORM_DATA_VERSION:-unchanged} (CVE-2025-7783)" \
       com.elastic.kibana.version="${KIBANA_VERSION}" \
       org.nodejs.version="${NODE_VERSION}" \
-      org.brotli.version="${BROTLI_VERSION}"
+      org.brotli.version="${BROTLI_VERSION}" \
+      org.npmjs.form-data.version="${FORM_DATA_VERSION}"
 
 COPY --from=builder --chown=kibana:root --chmod=755 /build/node/out/Release/node ${NODE_BIN_PATH}
+
+USER root
+RUN --mount=from=form-data-builder,source=/tmp/form-data-stage,target=/mnt/form-data \
+    set -eu; \
+    if [ -n "${FORM_DATA_VERSION}" ]; then \
+      TARGET_MAJOR="${FORM_DATA_VERSION%%.*}"; \
+      DIRS="$(find /usr/share/kibana -type d -path '*/node_modules/form-data' -prune -print)"; \
+      if [ -z "${DIRS}" ]; then \
+        echo "ERROR: FORM_DATA_VERSION=${FORM_DATA_VERSION} requested, but no node_modules/form-data found under /usr/share/kibana (set FORM_DATA_VERSION=\"\" to skip)" >&2; \
+        exit 1; \
+      fi; \
+      printf '%s\n' "${DIRS}" | while IFS= read -r dir; do \
+        [ -n "${dir}" ] || continue; \
+        CURR_VER="$("${NODE_BIN_PATH}" -p "require('${dir}/package.json').version")"; \
+        CURR_MAJOR="${CURR_VER%%.*}"; \
+        if [ "${CURR_MAJOR}" != "${TARGET_MAJOR}" ]; then \
+          echo "ERROR: refusing to replace ${dir} (${CURR_VER}) with incompatible major version ${FORM_DATA_VERSION}" >&2; \
+          exit 1; \
+        fi; \
+        CMP="$("${NODE_BIN_PATH}" -e " \
+          const parse = v => v.split('-')[0].split('.').map(n => parseInt(n, 10) || 0); \
+          const a = parse(process.argv[1]), b = parse(process.argv[2]); \
+          for (let i = 0; i < 3; i++) { if (a[i] !== b[i]) { console.log(a[i] < b[i] ? -1 : 1); process.exit(0); } } \
+          console.log(0); \
+        " "${CURR_VER}" "${FORM_DATA_VERSION}")"; \
+        if [ "${CMP}" -ge 0 ]; then \
+          echo "Keeping ${dir}: ${CURR_VER} (>= ${FORM_DATA_VERSION})"; \
+          continue; \
+        fi; \
+        rm -rf "${dir}"; \
+        cp -r /mnt/form-data/form-data "${dir}"; \
+        chown -R kibana:root "${dir}"; \
+        chmod -R u=rwX,g=rwX,o=rX "${dir}"; \
+        echo "Patched ${dir}: ${CURR_VER} -> ${FORM_DATA_VERSION}"; \
+      done; \
+    fi
 
 USER kibana

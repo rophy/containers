@@ -17,11 +17,12 @@ Usage: $0 [--dry-run] [KIBANA_VERSION] [IMAGE_TAG]
 
 Defaults:
   KIBANA_VERSION  7.17.29
-  IMAGE_TAG       kibana:<KIBANA_VERSION>-brotli-<TARGET_BROTLI_VERSION>
+  IMAGE_TAG       kibana:<KIBANA_VERSION>-brotli-<TARGET_BROTLI_VERSION>-form-data-<TARGET_FORM_DATA_VERSION>
+                  (omits -form-data-<ver> when form-data is absent or already patched)
 
 Environment overrides:
-  BUILDER_IMAGE, NODE_VERSION, BROTLI_VERSION, NODE_BIN_PATH,
-  IMAGE_TAG, BUILD_JOBS, UBUNTU_MIRROR, DRY_RUN=1
+  BUILDER_IMAGE, NODE_VERSION, BROTLI_VERSION, FORM_DATA_VERSION,
+  NODE_BIN_PATH, IMAGE_TAG, BUILD_JOBS, UBUNTU_MIRROR, DRY_RUN=1
 EOF
             exit 0
             ;;
@@ -64,6 +65,22 @@ if [ -z "${NODE_BIN}" ]; then
 fi
 NODE_INFO="$("${NODE_BIN}" -p "[process.versions.node, process.versions.brotli, process.arch].join(\"|\")")"
 IFS="|" read -r NODE_VER BROTLI_VER NODE_ARCH <<< "${NODE_INFO}"
+ORIG_FORM_DATA=""
+FORM_DATA_DIRS="$(find /usr/share/kibana -type d -path "*/node_modules/form-data" -prune -print | sort)"
+if [ -n "${FORM_DATA_DIRS}" ]; then
+    RAW_VERSIONS="$(while IFS= read -r fd_dir; do
+        [ -n "${fd_dir}" ] || continue
+        "${NODE_BIN}" -p "require(\"${fd_dir}/package.json\").version"
+    done <<< "${FORM_DATA_DIRS}")"
+    FORM_DATA_VERSIONS="$(printf "%s\n" "${RAW_VERSIONS}" | sort -Vu)"
+    FORM_DATA_MAJORS="$(printf "%s\n" "${FORM_DATA_VERSIONS}" | cut -d. -f1 | sort -u)"
+    MAJOR_COUNT="$(printf "%s\n" "${FORM_DATA_MAJORS}" | grep -c .)"
+    if [ "${MAJOR_COUNT}" -gt 1 ]; then
+        echo "ERROR: multiple form-data major versions found under /usr/share/kibana: $(printf "%s\n" "${FORM_DATA_VERSIONS}" | tr "\n" " ")" >&2
+        exit 1
+    fi
+    ORIG_FORM_DATA="$(printf "%s\n" "${FORM_DATA_VERSIONS}" | sed -n "1p")"
+fi
 echo "OS_ID=${ID}"
 echo "OS_VERSION_ID=${VERSION_ID}"
 echo "GLIBC_LINE=${GLIBC_LINE}"
@@ -71,6 +88,7 @@ echo "NODE_BIN_PATH=${NODE_BIN}"
 echo "NODE_VERSION=${NODE_VER}"
 echo "ORIG_BROTLI=${BROTLI_VER}"
 echo "NODE_ARCH=${NODE_ARCH}"
+echo "ORIG_FORM_DATA=${ORIG_FORM_DATA}"
 ')"
 
 DETECTED_OS_ID=""
@@ -80,6 +98,7 @@ DETECTED_NODE_BIN_PATH=""
 DETECTED_NODE_VERSION=""
 DETECTED_ORIG_BROTLI=""
 DETECTED_NODE_ARCH=""
+DETECTED_ORIG_FORM_DATA=""
 
 while IFS='=' read -r key value; do
     case "${key}" in
@@ -90,6 +109,7 @@ while IFS='=' read -r key value; do
         NODE_VERSION) DETECTED_NODE_VERSION="${value}" ;;
         ORIG_BROTLI) DETECTED_ORIG_BROTLI="${value}" ;;
         NODE_ARCH) DETECTED_NODE_ARCH="${value}" ;;
+        ORIG_FORM_DATA) DETECTED_ORIG_FORM_DATA="${value}" ;;
     esac
 done <<< "${DISCOVERY_OUTPUT}"
 
@@ -118,31 +138,60 @@ if [ -z "${BROTLI_VERSION:-}" ]; then
     esac
 fi
 
+if [ -z "${FORM_DATA_VERSION+set}" ]; then
+    case "${DETECTED_ORIG_FORM_DATA}" in
+        "")
+            FORM_DATA_VERSION=""
+            ;;
+        4.0.[0-6])
+            FORM_DATA_VERSION="4.0.7"
+            ;;
+        3.0.[0-5])
+            FORM_DATA_VERSION="3.0.6"
+            ;;
+        2.[0-4].*|2.5.[0-6])
+            FORM_DATA_VERSION="2.5.7"
+            ;;
+        0.*|1.*)
+            echo "ERROR: Detected form-data version '${DETECTED_ORIG_FORM_DATA}' in ${BASE_IMAGE} has no same-major fix for CVE-2025-7783, and cross-major replacement is refused by Dockerfile." >&2
+            echo "Re-run with FORM_DATA_VERSION=\"\" to skip form-data patching, or evaluate upgrading Kibana." >&2
+            exit 1
+            ;;
+        *)
+            FORM_DATA_VERSION=""
+            ;;
+    esac
+fi
+
 if [ -n "${EXPLICIT_IMAGE_TAG}" ]; then
     IMAGE_TAG="${EXPLICIT_IMAGE_TAG}"
+elif [ -n "${FORM_DATA_VERSION}" ]; then
+    IMAGE_TAG="${IMAGE_TAG:-kibana:${KIBANA_VERSION}-brotli-${BROTLI_VERSION}-form-data-${FORM_DATA_VERSION}}"
 else
     IMAGE_TAG="${IMAGE_TAG:-kibana:${KIBANA_VERSION}-brotli-${BROTLI_VERSION}}"
 fi
 
 echo ""
 echo "=== Building patched Kibana image ==="
-echo "  BASE_IMAGE:     ${BASE_IMAGE}"
-echo "  BASE_DIGEST:    ${BASE_DIGEST}"
-echo "  DETECTED_OS:    ${DETECTED_BUILDER_IMAGE} (${DETECTED_GLIBC_LINE})"
-echo "  BUILDER_IMAGE:  ${BUILDER_IMAGE}"
-echo "  NODE_BIN_PATH:  ${NODE_BIN_PATH}"
-echo "  NODE_VERSION:   ${NODE_VERSION} (${DETECTED_NODE_ARCH})"
-echo "  BROTLI_PATCH:   ${DETECTED_ORIG_BROTLI} -> ${BROTLI_VERSION}"
-echo "  IMAGE_TAG:      ${IMAGE_TAG}"
-echo "  BUILD_JOBS:     ${BUILD_JOBS:-auto}"
-echo "  UBUNTU_MIRROR:  ${UBUNTU_MIRROR}"
-echo "  CONTEXT:        ${SCRIPT_DIR}"
+echo "  BASE_IMAGE:      ${BASE_IMAGE}"
+echo "  BASE_DIGEST:     ${BASE_DIGEST}"
+echo "  DETECTED_OS:     ${DETECTED_BUILDER_IMAGE} (${DETECTED_GLIBC_LINE})"
+echo "  BUILDER_IMAGE:   ${BUILDER_IMAGE}"
+echo "  NODE_BIN_PATH:   ${NODE_BIN_PATH}"
+echo "  NODE_VERSION:    ${NODE_VERSION} (${DETECTED_NODE_ARCH})"
+echo "  BROTLI_PATCH:    ${DETECTED_ORIG_BROTLI} -> ${BROTLI_VERSION}"
+echo "  FORM_DATA_PATCH: ${DETECTED_ORIG_FORM_DATA:-none} -> ${FORM_DATA_VERSION:-unchanged}"
+echo "  IMAGE_TAG:       ${IMAGE_TAG}"
+echo "  BUILD_JOBS:      ${BUILD_JOBS:-auto}"
+echo "  UBUNTU_MIRROR:   ${UBUNTU_MIRROR}"
+echo "  CONTEXT:         ${SCRIPT_DIR}"
 
 BUILD_ARGS=(
     --build-arg "KIBANA_VERSION=${KIBANA_VERSION}"
     --build-arg "BUILDER_IMAGE=${BUILDER_IMAGE}"
     --build-arg "NODE_VERSION=${NODE_VERSION}"
     --build-arg "BROTLI_VERSION=${BROTLI_VERSION}"
+    --build-arg "FORM_DATA_VERSION=${FORM_DATA_VERSION}"
     --build-arg "NODE_BIN_PATH=${NODE_BIN_PATH}"
     --build-arg "UBUNTU_MIRROR=${UBUNTU_MIRROR}"
 )
