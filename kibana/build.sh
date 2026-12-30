@@ -74,7 +74,17 @@ const TARGETS = {
   \"lodash\": { 4: \"4.18.1\" },
   \"handlebars\": { 4: \"4.7.10\" },
   \"cross-spawn\": { 7: \"7.1.2\", 6: \"6.0.10\" },
-  \"basic-ftp\": { 5: \"5.3.1\" }
+  \"basic-ftp\": { 5: \"5.3.1\" },
+  \"node-forge\": { 1: \"1.6.0\" },
+  \"js-yaml\": { 3: \"3.15.3\", 4: \"4.3.3\" },
+  \"brace-expansion\": { 1: \"1.1.22\", 2: \"2.1.8\", 3: \"3.0.10\" },
+  \"minimatch\": { 3: \"3.1.5\", 4: \"4.2.6\", 5: \"5.1.9\", 6: \"6.2.3\", 7: \"7.4.9\", 8: \"8.0.7\", 9: \"9.0.9\" },
+  \"joi\": { 17: \"17.13.9\" },
+  \"linkify-it\": { 3: \"3.0.3\", 4: \"4.0.1\", 5: \"5.0.5\" },
+  \"markdown-it\": { 12: \"12.3.2\", 13: \"13.0.2\", 14: \"14.5.0\" },
+  \"ws\": { 7: \"7.5.16\", 8: \"8.23.4\" },
+  \"picomatch\": { 2: \"2.3.2\", 3: \"3.0.2\", 4: \"4.0.7\" },
+  \"tar-fs\": { 2: \"2.1.6\", 3: \"3.1.5\" }
 };
 function parse(v) {
   return String(v).split(\"-\")[0].split(\".\").map(n => parseInt(n, 10) || 0);
@@ -89,25 +99,27 @@ function cmp(a, b) {
 const detected = [];
 const patches = [];
 for (const [pkg, map] of Object.entries(TARGETS)) {
-  const out = execFileSync(\"find\", [\"/usr/share/kibana\", \"-type\", \"d\", \"-path\", \"*/node_modules/\" + pkg, \"-prune\", \"-print\"], { encoding: \"utf8\" }).trim();
+  const out = execFileSync(\"find\", [\"/usr/share/kibana\", \"-type\", \"f\", \"-path\", \"*/node_modules/\" + pkg + \"/package.json\"], { encoding: \"utf8\" }).trim();
   if (!out) continue;
-  const dirs = out.split(\"\n\").filter(Boolean).sort();
-  const versions = [...new Set(dirs.map(d => require(d + \"/package.json\").version))].sort(cmp);
-  const majors = [...new Set(versions.map(v => parse(v)[0]))];
-  if (majors.length > 1) {
-    console.error(\"ERROR: multiple \" + pkg + \" major versions found: \" + versions.join(\" \"));
-    process.exit(1);
+  const byMajor = new Map();
+  for (const f of out.split(\"\n\").filter(Boolean)) {
+    const v = require(f).version;
+    const major = parse(v)[0];
+    if (!byMajor.has(major)) byMajor.set(major, []);
+    byMajor.get(major).push(v);
   }
-  const lowest = versions[0];
-  const major = majors[0];
-  detected.push(pkg + \"=\" + lowest);
-  const target = map[major];
-  if (!target) {
-    console.error(\"ERROR: unsupported \" + pkg + \" major version \" + lowest + \" (no same-major target defined)\");
-    process.exit(1);
-  }
-  if (cmp(lowest, target) < 0) {
-    patches.push(pkg + \"=\" + target);
+  for (const major of [...byMajor.keys()].sort((a, b) => a - b)) {
+    const versions = [...new Set(byMajor.get(major))].sort(cmp);
+    const lowest = versions[0];
+    detected.push(pkg + \"=\" + lowest);
+    const target = map[major];
+    if (!target) {
+      console.error(\"ERROR: unsupported \" + pkg + \" major version \" + lowest + \" (no same-major target defined)\");
+      process.exit(1);
+    }
+    if (cmp(lowest, target) < 0) {
+      patches.push(pkg + \"=\" + target);
+    }
   }
 }
 console.log(\"ORIG_NPM_VERSIONS=\" + detected.join(\" \"));

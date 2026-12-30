@@ -3,7 +3,7 @@ ARG BUILDER_IMAGE=ubuntu:20.04
 ARG NODE_VERSION=20.20.2
 ARG BROTLI_VERSION=1.1.1
 ARG NODE_BIN_PATH=/usr/share/kibana/node/bin/node
-ARG NPM_PATCHES="form-data=4.0.7 axios=1.23.0 lodash=4.18.1 handlebars=4.7.10 cross-spawn=7.1.2 basic-ftp=5.3.1"
+ARG NPM_PATCHES="form-data=4.0.7 axios=1.23.0 lodash=4.18.1 handlebars=4.7.10 cross-spawn=7.1.2 basic-ftp=5.3.1 node-forge=1.6.0 js-yaml=3.15.3 js-yaml=4.3.3 brace-expansion=1.1.22 minimatch=3.1.5 joi=17.13.9 linkify-it=5.0.5 markdown-it=14.5.0 ws=8.23.4 picomatch=2.3.2 tar-fs=3.1.5"
 
 FROM ${BUILDER_IMAGE} AS builder
 
@@ -92,23 +92,42 @@ RUN set -eu; \
           echo "ERROR: invalid NPM_PATCHES entry '${spec}' (empty package or version)" >&2; \
           exit 1; \
         fi; \
+        stage_dir="/tmp/npm-patch-stage/${pkg}@${ver}"; \
         echo "=== Staging ${pkg}@${ver} ==="; \
         cd /tmp/npm-patch-stage; \
-        mkdir -p "/tmp/npm-patch-stage/${pkg}"; \
+        mkdir -p "${stage_dir}"; \
         TGZ="$("${NODE}" "${NPM}" pack --silent --fetch-retries=5 --fetch-retry-mintimeout=2000 "${pkg}@${ver}" | tail -n 1)"; \
-        tar -xzf "${TGZ}" --strip-components=1 -C "/tmp/npm-patch-stage/${pkg}"; \
+        tar -xzf "${TGZ}" --strip-components=1 -C "${stage_dir}"; \
         rm -f "${TGZ}"; \
-        cd "/tmp/npm-patch-stage/${pkg}"; \
-        "${NODE}" "${NPM}" install --omit=dev --omit=optional --no-audit --no-fund --no-package-lock --ignore-scripts --fetch-retries=5 --fetch-retry-mintimeout=2000; \
-        if [ -d node_modules ]; then \
-          find node_modules -maxdepth 1 -type d -name '@*' -empty -delete; \
+        cd "${stage_dir}"; \
+        DEP_DIR="/tmp/npm-deps-work"; \
+        rm -rf "${DEP_DIR}"; \
+        HAS_DEPS="$("${NODE}" -e " \
+          const fs = require('fs'); \
+          const p = require('./package.json'); \
+          const deps = { ...(p.dependencies || {}) }; \
+          for (const k of Object.keys(p.optionalDependencies || {})) delete deps[k]; \
+          if (Object.keys(deps).length > 0) { \
+            fs.mkdirSync('/tmp/npm-deps-work', { recursive: true }); \
+            fs.writeFileSync('/tmp/npm-deps-work/package.json', JSON.stringify({ name: 'deps-stage', private: true, dependencies: deps })); \
+            console.log('yes'); \
+          } else { \
+            console.log('no'); \
+          } \
+        ")"; \
+        if [ "${HAS_DEPS}" = "yes" ]; then \
+          cd "${DEP_DIR}"; \
+          "${NODE}" "${NPM}" install --omit=dev --omit=optional --no-audit --no-fund --no-package-lock --ignore-scripts --fetch-retries=5 --fetch-retry-mintimeout=2000; \
+          mv "${DEP_DIR}/node_modules" "${stage_dir}/node_modules"; \
+          rm -rf "${DEP_DIR}"; \
+          cd "${stage_dir}"; \
         fi; \
         "${NODE}" -e " \
           const fs = require('fs'); \
           const path = require('path'); \
           const pkg = process.argv[1]; \
           const expected = process.argv[2]; \
-          const dir = '/tmp/npm-patch-stage/' + pkg; \
+          const dir = process.argv[3]; \
           const manifest = require(path.join(dir, 'package.json')); \
           if (manifest.version !== expected) { \
             console.error('Expected ' + pkg + '@' + expected + ', got ' + manifest.version); \
@@ -148,28 +167,38 @@ RUN set -eu; \
               console.log('  nested form-data@' + fdVer + ' OK'); \
             } \
           } else if (pkg === 'lodash') { \
-            if (mod.template('hi <%= name %>')({ name: 'kibana' }) !== 'hi kibana') { \
-              console.error('FAIL: lodash.template check failed'); \
-              process.exit(1); \
-            } \
+            if (mod.template('hi <%= name %>')({ name: 'kibana' }) !== 'hi kibana') throw new Error('lodash.template failed'); \
           } else if (pkg === 'handlebars') { \
-            if (mod.compile('hi {{name}}')({ name: 'kibana' }) !== 'hi kibana') { \
-              console.error('FAIL: handlebars.compile check failed'); \
-              process.exit(1); \
-            } \
+            if (mod.compile('hi {{name}}')({ name: 'kibana' }) !== 'hi kibana') throw new Error('handlebars.compile failed'); \
           } else if (pkg === 'cross-spawn') { \
-            if (typeof mod.sync !== 'function') { \
-              console.error('FAIL: cross-spawn.sync missing'); \
-              process.exit(1); \
-            } \
+            if (typeof mod.sync !== 'function') throw new Error('cross-spawn.sync missing'); \
           } else if (pkg === 'basic-ftp') { \
-            if (typeof mod.Client !== 'function') { \
-              console.error('FAIL: basic-ftp.Client missing'); \
-              process.exit(1); \
-            } \
+            if (typeof mod.Client !== 'function') throw new Error('basic-ftp.Client missing'); \
+          } else if (pkg === 'node-forge') { \
+            if (!mod.md || !mod.md.sha256) throw new Error('node-forge.md.sha256 missing'); \
+          } else if (pkg === 'js-yaml') { \
+            const loadFn = mod.load || mod.safeLoad; \
+            if (!loadFn || loadFn('a: 1').a !== 1) throw new Error('js-yaml load failed'); \
+          } else if (pkg === 'brace-expansion') { \
+            if (mod('{a,b}').join(',') !== 'a,b') throw new Error('brace-expansion failed'); \
+          } else if (pkg === 'minimatch') { \
+            const mm = typeof mod === 'function' ? mod : mod.minimatch; \
+            if (!mm || !mm('foo.js', '*.js')) throw new Error('minimatch failed'); \
+          } else if (pkg === 'joi') { \
+            if (mod.string().validate('ok').error) throw new Error('joi.string failed'); \
+          } else if (pkg === 'linkify-it') { \
+            if (typeof mod !== 'function' || !new mod().test('https://example.com')) throw new Error('linkify-it failed'); \
+          } else if (pkg === 'markdown-it') { \
+            if (!new mod().render('hi').includes('<p>hi</p>')) throw new Error('markdown-it failed'); \
+          } else if (pkg === 'ws') { \
+            if (typeof mod !== 'function' && typeof mod.WebSocket !== 'function') throw new Error('ws missing'); \
+          } else if (pkg === 'picomatch') { \
+            if (!mod('*.js')('a.js')) throw new Error('picomatch failed'); \
+          } else if (pkg === 'tar-fs') { \
+            if (typeof mod.pack !== 'function' || typeof mod.extract !== 'function') throw new Error('tar-fs missing'); \
           } \
           console.log('Verified staged ' + pkg + '@' + manifest.version); \
-        " "${pkg}" "${ver}"; \
+        " "${pkg}" "${ver}" "${stage_dir}"; \
       done; \
     fi
 
@@ -195,52 +224,61 @@ RUN --mount=from=npm-patch-builder,source=/tmp/npm-patch-stage,target=/mnt/npm-p
     set -eu; \
     "${NODE_BIN_PATH}" -e " \
       const fs = require('fs'); \
-      const p = '/usr/share/kibana/package.json'; \
-      const pkg = JSON.parse(fs.readFileSync(p, 'utf8')); \
-      const target = process.argv[1]; \
-      if (pkg.engines && pkg.engines.node !== target) { \
-        const prev = pkg.engines.node; \
-        pkg.engines.node = target; \
-        fs.writeFileSync(p, JSON.stringify(pkg, null, 2) + '\n'); \
-        console.log('Updated /usr/share/kibana/package.json engines.node: ' + prev + ' -> ' + target); \
+      const path = require('path'); \
+      const { execFileSync } = require('child_process'); \
+      const nodeVer = process.argv[1]; \
+      const patchSpec = (process.argv[2] || '').trim(); \
+      const kibanaPkgPath = '/usr/share/kibana/package.json'; \
+      const kibanaPkg = JSON.parse(fs.readFileSync(kibanaPkgPath, 'utf8')); \
+      if (kibanaPkg.engines && kibanaPkg.engines.node !== nodeVer) { \
+        const prev = kibanaPkg.engines.node; \
+        kibanaPkg.engines.node = nodeVer; \
+        fs.writeFileSync(kibanaPkgPath, JSON.stringify(kibanaPkg, null, 2) + '\n'); \
+        console.log('Updated ' + kibanaPkgPath + ' engines.node: ' + prev + ' -> ' + nodeVer); \
       } \
-    " "${NODE_VERSION}"; \
-    chown kibana:root /usr/share/kibana/package.json; \
-    if [ -n "${NPM_PATCHES}" ]; then \
-      for spec in ${NPM_PATCHES}; do \
-        pkg="${spec%%=*}"; \
-        ver="${spec#*=}"; \
-        TARGET_MAJOR="${ver%%.*}"; \
-        DIRS="$(find /usr/share/kibana -type d -path "*/node_modules/${pkg}" -prune -print)"; \
-        if [ -z "${DIRS}" ]; then \
-          echo "ERROR: ${pkg}=${ver} requested, but no node_modules/${pkg} found under /usr/share/kibana" >&2; \
-          exit 1; \
-        fi; \
-        printf '%s\n' "${DIRS}" | while IFS= read -r dir; do \
-          [ -n "${dir}" ] || continue; \
-          CURR_VER="$("${NODE_BIN_PATH}" -p "require('${dir}/package.json').version")"; \
-          CURR_MAJOR="${CURR_VER%%.*}"; \
-          if [ "${CURR_MAJOR}" != "${TARGET_MAJOR}" ]; then \
-            echo "ERROR: refusing to replace ${dir} (${CURR_VER}) with incompatible major version ${ver}" >&2; \
-            exit 1; \
-          fi; \
-          CMP="$("${NODE_BIN_PATH}" -e " \
-            const parse = v => v.split('-')[0].split('.').map(n => parseInt(n, 10) || 0); \
-            const a = parse(process.argv[1]), b = parse(process.argv[2]); \
-            for (let i = 0; i < 3; i++) { if (a[i] !== b[i]) { console.log(a[i] < b[i] ? -1 : 1); process.exit(0); } } \
-            console.log(0); \
-          " "${CURR_VER}" "${ver}")"; \
-          if [ "${CMP}" -ge 0 ]; then \
-            echo "Keeping ${dir}: ${CURR_VER} (>= ${ver})"; \
-            continue; \
-          fi; \
-          rm -rf "${dir}"; \
-          cp -r "/mnt/npm-patches/${pkg}" "${dir}"; \
-          chown -R kibana:root "${dir}"; \
-          chmod -R u=rwX,g=rwX,o=rX "${dir}"; \
-          echo "Patched ${dir}: ${CURR_VER} -> ${ver}"; \
-        done; \
-      done; \
-    fi
+      execFileSync('chown', ['kibana:root', kibanaPkgPath]); \
+      const parse = v => String(v).split('-')[0].split('.').map(n => parseInt(n, 10) || 0); \
+      const cmp = (a, b) => { \
+        const pa = parse(a), pb = parse(b); \
+        for (let i = 0; i < 3; i++) { if (pa[i] !== pb[i]) return pa[i] < pb[i] ? -1 : 1; } \
+        return 0; \
+      }; \
+      if (patchSpec) { \
+        for (const spec of patchSpec.split(/\s+/).filter(Boolean)) { \
+          const eq = spec.indexOf('='); \
+          if (eq <= 0 || eq === spec.length - 1) { \
+            console.error('ERROR: invalid NPM_PATCHES entry: ' + spec); \
+            process.exit(1); \
+          } \
+          const pkg = spec.slice(0, eq); \
+          const ver = spec.slice(eq + 1); \
+          const targetMajor = parse(ver)[0]; \
+          const out = execFileSync('find', ['/usr/share/kibana', '-type', 'f', '-path', '*/node_modules/' + pkg + '/package.json'], { encoding: 'utf8' }).trim(); \
+          const dirs = out ? out.split('\n').filter(Boolean).map(f => path.dirname(f)).sort() : []; \
+          let matched = 0; \
+          for (const dir of dirs) { \
+            const pj = path.join(dir, 'package.json'); \
+            if (!fs.existsSync(pj)) continue; \
+            const currVer = JSON.parse(fs.readFileSync(pj, 'utf8')).version; \
+            if (parse(currVer)[0] !== targetMajor) continue; \
+            matched++; \
+            if (cmp(currVer, ver) >= 0) { \
+              console.log('Keeping ' + dir + ': ' + currVer + ' (>= ' + ver + ')'); \
+              continue; \
+            } \
+            const src = '/mnt/npm-patches/' + pkg + '@' + ver; \
+            fs.rmSync(dir, { recursive: true, force: true }); \
+            execFileSync('cp', ['-r', src, dir]); \
+            execFileSync('chown', ['-R', 'kibana:root', dir]); \
+            execFileSync('chmod', ['-R', 'u=rwX,g=rwX,o=rX', dir]); \
+            console.log('Patched ' + dir + ': ' + currVer + ' -> ' + ver); \
+          } \
+          if (matched === 0) { \
+            console.error('ERROR: ' + pkg + '=' + ver + ' requested, but no major-' + targetMajor + ' node_modules/' + pkg + ' found under /usr/share/kibana'); \
+            process.exit(1); \
+          } \
+        } \
+      } \
+    " "${NODE_VERSION}" "${NPM_PATCHES}"
 
 USER kibana

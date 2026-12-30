@@ -4,7 +4,7 @@ set -euo pipefail
 DEFAULT_KIBANA="${EXPECTED_KIBANA:-7.17.29}"
 DEFAULT_NODE="${EXPECTED_NODE:-20.20.2}"
 DEFAULT_BROTLI="${EXPECTED_BROTLI:-1.1.1}"
-DEFAULT_NPM_PATCHES_VAL="form-data=4.0.7 axios=1.23.0 lodash=4.18.1 handlebars=4.7.10 cross-spawn=7.1.2 basic-ftp=5.3.1"
+DEFAULT_NPM_PATCHES_VAL="form-data=4.0.7 axios=1.23.0 lodash=4.18.1 handlebars=4.7.10 cross-spawn=7.1.2 basic-ftp=5.3.1 node-forge=1.6.0 js-yaml=3.15.3 js-yaml=4.3.3 brace-expansion=1.1.22 minimatch=3.1.5 joi=17.13.9 linkify-it=5.0.5 markdown-it=14.5.0 ws=8.23.4 picomatch=2.3.2 tar-fs=3.1.5"
 
 if [ "${EXPECTED_NPM_PATCHES+set}" = "set" ]; then
     DEFAULT_NPM_PATCHES="${EXPECTED_NPM_PATCHES}"
@@ -153,7 +153,11 @@ const fs = require("fs");
 const path = require("path");
 const { execFileSync } = require("child_process");
 
-const TRACKED = ["form-data", "axios", "lodash", "handlebars", "cross-spawn", "basic-ftp"];
+const TRACKED = [
+  "form-data", "axios", "lodash", "handlebars", "cross-spawn", "basic-ftp",
+  "node-forge", "js-yaml", "brace-expansion", "minimatch", "joi",
+  "linkify-it", "markdown-it", "ws", "picomatch", "tar-fs"
+];
 const expectedSpec = (process.env.EXPECTED_NPM_PATCHES || "").trim();
 
 function parse(v) {
@@ -177,21 +181,39 @@ function vulnReason(pkg, ver) {
       return "CVE-2025-62718 / CVE-2026-42043 / CVE-2026-42044 / CVE-2026-42264 (fixed in 0.31.1+, 1.15.2+)";
     }
   } else if (pkg === "lodash") {
-    if (maj === 4 && cmp(ver, "4.18.1") < 0) {
-      return "CVE-2026-4800 (fixed in 4.18.1+)";
-    }
+    if (maj === 4 && cmp(ver, "4.18.1") < 0) return "CVE-2026-4800 (fixed in 4.18.1+)";
   } else if (pkg === "handlebars") {
-    if (maj === 4 && cmp(ver, "4.7.10") < 0) {
-      return "CVE-2026-106445 / CVE-2026-106446 (fixed in 4.7.10+)";
-    }
+    if (maj === 4 && cmp(ver, "4.7.10") < 0) return "CVE-2026-106445 / CVE-2026-106446 (fixed in 4.7.10+)";
   } else if (pkg === "cross-spawn") {
-    if ((maj <= 6 && cmp(ver, "6.0.7") < 0) || (maj === 7 && cmp(ver, "7.1.0") < 0)) {
-      return "CVE-2026-137199 (fixed in 6.0.7+, 7.1.0+)";
-    }
+    if ((maj <= 6 && cmp(ver, "6.0.7") < 0) || (maj === 7 && cmp(ver, "7.1.0") < 0)) return "CVE-2026-137199 (fixed in 6.0.7+, 7.1.0+)";
   } else if (pkg === "basic-ftp") {
-    if (cmp(ver, "5.2.0") < 0) {
-      return "CVE-2026-27699 (fixed in 5.2.0+)";
+    if (cmp(ver, "5.2.0") < 0) return "CVE-2026-27699 (fixed in 5.2.0+)";
+  } else if (pkg === "node-forge") {
+    if (maj === 1 && cmp(ver, "1.5.0") < 0) return "CVE-2025-12816..CVE-2026-159083 (fixed in 1.5.0+)";
+  } else if (pkg === "js-yaml") {
+    if ((maj === 3 && cmp(ver, "3.15.2") < 0) || (maj === 4 && cmp(ver, "4.3.2") < 0)) return "CVE-2026-59869 / CVE-2026-84375 (fixed in 3.15.2+, 4.3.2+)";
+  } else if (pkg === "brace-expansion") {
+    if ((maj === 1 && cmp(ver, "1.1.20") < 0) || (maj === 2 && cmp(ver, "2.1.6") < 0) || (maj === 3 && cmp(ver, "3.0.8") < 0)) {
+      return "CVE-2026-13149..CVE-2026-102278 (fixed in 1.1.20+, 2.1.6+, 3.0.8+)";
     }
+  } else if (pkg === "minimatch") {
+    if ((maj === 3 && cmp(ver, "3.1.4") < 0) || (maj === 5 && cmp(ver, "5.1.8") < 0) || (maj === 9 && cmp(ver, "9.0.7") < 0)) {
+      return "CVE-2026-26996 / CVE-2026-27903 / CVE-2026-27904 (fixed in 3.1.4+, 5.1.8+, 9.0.7+)";
+    }
+  } else if (pkg === "joi") {
+    if (maj === 17 && cmp(ver, "17.13.9") < 0) return "CVE-2026-92599 / CVE-2026-118772 (fixed in 17.13.9+)";
+  } else if (pkg === "linkify-it") {
+    if (maj === 5 && cmp(ver, "5.0.2") < 0) return "CVE-2026-48801 / CVE-2026-59887 (fixed in 5.0.2+)";
+  } else if (pkg === "markdown-it") {
+    if (maj === 14 && cmp(ver, "14.3.3") < 0) return "CVE-2026-111758 / CVE-2026-111759 (fixed in 14.3.3+)";
+  } else if (pkg === "ws") {
+    if ((maj === 7 && cmp(ver, "7.5.14") < 0) || (maj === 8 && cmp(ver, "8.23.0") < 0)) return "CVE-2026-48779 / CVE-2026-140009 (fixed in 7.5.14+, 8.23.0+)";
+  } else if (pkg === "picomatch") {
+    if ((maj === 2 && cmp(ver, "2.3.2") < 0) || (maj === 3 && cmp(ver, "3.0.2") < 0) || (maj === 4 && cmp(ver, "4.0.4") < 0)) {
+      return "CVE-2026-33671 (fixed in 2.3.2+, 3.0.2+, 4.0.4+)";
+    }
+  } else if (pkg === "tar-fs") {
+    if ((maj === 2 && cmp(ver, "2.1.4") < 0) || (maj === 3 && cmp(ver, "3.1.1") < 0)) return "CVE-2025-59343 (fixed in 2.1.4+, 3.1.1+)";
   }
   return null;
 }
@@ -199,15 +221,11 @@ function vulnReason(pkg, ver) {
 function findPackageDirs(pkg) {
   const out = execFileSync(
     "find",
-    ["/usr/share/kibana", "-type", "d", "-path", "*/node_modules/" + pkg, "-prune", "-print"],
+    ["/usr/share/kibana", "-type", "f", "-path", "*/node_modules/" + pkg + "/package.json"],
     { encoding: "utf8" }
   ).trim();
   if (!out) return [];
-  const dirs = [];
-  for (const d of out.split("\n").filter(Boolean).sort()) {
-    if (fs.existsSync(path.join(d, "package.json"))) dirs.push(d);
-  }
-  return dirs;
+  return [...new Set(out.split("\n").filter(Boolean).map(f => path.dirname(f)))].sort();
 }
 
 function checkOwnership(dir) {
@@ -275,6 +293,28 @@ function smokeTest(pkg, dir) {
     if (typeof mod.Client !== "function") {
       throw new Error("basic-ftp.Client missing");
     }
+  } else if (pkg === "node-forge") {
+    if (!mod.md || !mod.md.sha256) throw new Error("node-forge.md.sha256 missing");
+  } else if (pkg === "js-yaml") {
+    const loadFn = mod.load || mod.safeLoad;
+    if (!loadFn || loadFn("a: 1").a !== 1) throw new Error("js-yaml load failed");
+  } else if (pkg === "brace-expansion") {
+    if (mod("{a,b}").join(",") !== "a,b") throw new Error("brace-expansion failed");
+  } else if (pkg === "minimatch") {
+    const mm = typeof mod === "function" ? mod : mod.minimatch;
+    if (!mm || !mm("foo.js", "*.js")) throw new Error("minimatch failed");
+  } else if (pkg === "joi") {
+    if (mod.string().validate("ok").error) throw new Error("joi.string failed");
+  } else if (pkg === "linkify-it") {
+    if (typeof mod !== "function" || !new mod().test("https://example.com")) throw new Error("linkify-it failed");
+  } else if (pkg === "markdown-it") {
+    if (!new mod().render("hi").includes("<p>hi</p>")) throw new Error("markdown-it failed");
+  } else if (pkg === "ws") {
+    if (typeof mod !== "function" && typeof mod.WebSocket !== "function") throw new Error("ws missing");
+  } else if (pkg === "picomatch") {
+    if (!mod("*.js")("a.js")) throw new Error("picomatch failed");
+  } else if (pkg === "tar-fs") {
+    if (typeof mod.pack !== "function" || typeof mod.extract !== "function") throw new Error("tar-fs missing");
   }
 }
 
@@ -286,7 +326,11 @@ if (expectedSpec && expectedSpec !== "none") {
       console.error("FAIL: invalid EXPECTED_NPM_PATCHES token: " + token);
       process.exit(1);
     }
-    expectedMap.set(token.slice(0, idx), token.slice(idx + 1));
+    const pkg = token.slice(0, idx);
+    const ver = token.slice(idx + 1);
+    const major = parse(ver)[0];
+    if (!expectedMap.has(pkg)) expectedMap.set(pkg, new Map());
+    expectedMap.get(pkg).set(major, ver);
   }
 }
 
@@ -294,7 +338,7 @@ let failures = 0;
 const allPkgs = [...new Set([...TRACKED, ...expectedMap.keys()])];
 for (const pkg of allPkgs) {
   const dirs = findPackageDirs(pkg);
-  const expectedVer = expectedMap.get(pkg);
+  const majorMap = expectedMap.get(pkg);
   if (expectedSpec === "none") {
     if (dirs.length > 0) {
       console.error("FAIL: expected no " + pkg + " packages, found: " + dirs.join(", "));
@@ -302,43 +346,22 @@ for (const pkg of allPkgs) {
     }
     continue;
   }
-  if (expectedVer && dirs.length === 0) {
-    console.error("FAIL: expected " + pkg + ">=" + expectedVer + ", but none found under /usr/share/kibana");
-    failures++;
-    continue;
-  }
-  // Also scan nested copies (e.g., axios/node_modules/form-data)
-  if (pkg === "form-data") {
-    const nestedOut = execFileSync(
-      "find",
-      ["/usr/share/kibana", "-type", "f", "-path", "*/node_modules/form-data/package.json"],
-      { encoding: "utf8" }
-    ).trim();
-    for (const f of nestedOut.split("\n").filter(Boolean)) {
-      const d = path.dirname(f);
-      if (!dirs.includes(d)) dirs.push(d);
-    }
-    dirs.sort();
-  }
+  const seenMajors = new Set();
   for (const dir of dirs) {
     const ver = require(path.join(dir, "package.json")).version;
+    const maj = parse(ver)[0];
+    seenMajors.add(maj);
     const reason = vulnReason(pkg, ver);
     if (reason) {
       console.error("FAIL: " + dir + " (" + pkg + "@" + ver + ") is affected by " + reason);
       failures++;
       continue;
     }
-    if (expectedVer) {
-      if (parse(ver)[0] !== parse(expectedVer)[0]) {
-        console.error("FAIL: " + dir + " major mismatch: expected " + expectedVer + ", got " + ver);
-        failures++;
-        continue;
-      }
-      if (cmp(ver, expectedVer) < 0) {
-        console.error("FAIL: " + dir + " expected >= " + expectedVer + ", got " + ver);
-        failures++;
-        continue;
-      }
+    const expectedVer = majorMap ? majorMap.get(maj) : null;
+    if (expectedVer && cmp(ver, expectedVer) < 0) {
+      console.error("FAIL: " + dir + " expected >= " + expectedVer + ", got " + ver);
+      failures++;
+      continue;
     }
     checkOwnership(dir);
     try {
@@ -347,6 +370,14 @@ for (const pkg of allPkgs) {
     } catch (err) {
       console.error("FAIL: smoke test for " + pkg + "@" + ver + " (" + dir + "): " + err.message);
       failures++;
+    }
+  }
+  if (majorMap) {
+    for (const [maj, expVer] of majorMap.entries()) {
+      if (!seenMajors.has(maj)) {
+        console.error("FAIL: expected " + pkg + ">=" + expVer + " (major " + maj + "), but none found under /usr/share/kibana");
+        failures++;
+      }
     }
   }
 }
