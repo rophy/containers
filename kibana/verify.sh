@@ -1,25 +1,23 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-is_vulnerable_form_data() {
-    case "$1" in
-        0.*|1.*|2.[0-4].*|2.5.[0-3]|3.0.[0-3]|4.0.[0-3]) return 0 ;;
-        *) return 1 ;;
-    esac
-}
-
 DEFAULT_KIBANA="${EXPECTED_KIBANA:-7.17.29}"
+DEFAULT_NODE="${EXPECTED_NODE:-20.20.2}"
 DEFAULT_BROTLI="${EXPECTED_BROTLI:-1.1.1}"
-if [ "${EXPECTED_FORM_DATA+set}" = "set" ]; then
-    DEFAULT_FORM_DATA="${EXPECTED_FORM_DATA}"
+DEFAULT_NPM_PATCHES_VAL="form-data=4.0.7 axios=1.23.0 lodash=4.18.1 handlebars=4.7.10 cross-spawn=7.1.2 basic-ftp=5.3.1"
+
+if [ "${EXPECTED_NPM_PATCHES+set}" = "set" ]; then
+    DEFAULT_NPM_PATCHES="${EXPECTED_NPM_PATCHES}"
 else
-    DEFAULT_FORM_DATA="4.0.7"
+    DEFAULT_NPM_PATCHES="${DEFAULT_NPM_PATCHES_VAL}"
 fi
-if [ -n "${DEFAULT_FORM_DATA}" ] && [ "${DEFAULT_FORM_DATA}" != "none" ]; then
-    DEFAULT_IMAGE_TAG="kibana:${DEFAULT_KIBANA}-brotli-${DEFAULT_BROTLI}-form-data-${DEFAULT_FORM_DATA}"
+
+if [ -n "${DEFAULT_NPM_PATCHES}" ] && [ "${DEFAULT_NPM_PATCHES}" != "none" ]; then
+    DEFAULT_IMAGE_TAG="kibana:${DEFAULT_KIBANA}-node-${DEFAULT_NODE}-brotli-${DEFAULT_BROTLI}-patched"
 else
-    DEFAULT_IMAGE_TAG="kibana:${DEFAULT_KIBANA}-brotli-${DEFAULT_BROTLI}"
+    DEFAULT_IMAGE_TAG="kibana:${DEFAULT_KIBANA}-node-${DEFAULT_NODE}-brotli-${DEFAULT_BROTLI}"
 fi
+
 IMAGE_TAG="${1:-${DEFAULT_IMAGE_TAG}}"
 
 if ! docker image inspect "${IMAGE_TAG}" >/dev/null 2>&1; then
@@ -30,32 +28,33 @@ fi
 LABEL_KIBANA="$(docker image inspect --format '{{index .Config.Labels "com.elastic.kibana.version"}}' "${IMAGE_TAG}" 2>/dev/null || true)"
 LABEL_NODE="$(docker image inspect --format '{{index .Config.Labels "org.nodejs.version"}}' "${IMAGE_TAG}" 2>/dev/null || true)"
 LABEL_BROTLI="$(docker image inspect --format '{{index .Config.Labels "org.brotli.version"}}' "${IMAGE_TAG}" 2>/dev/null || true)"
-HAS_LABEL_FORM_DATA="$(docker image inspect --format '{{range $k, $v := .Config.Labels}}{{if eq $k "org.npmjs.form-data.version"}}yes{{end}}{{end}}' "${IMAGE_TAG}" 2>/dev/null || true)"
-LABEL_FORM_DATA="$(docker image inspect --format '{{index .Config.Labels "org.npmjs.form-data.version"}}' "${IMAGE_TAG}" 2>/dev/null || true)"
+HAS_LABEL_NPM="$(docker image inspect --format '{{range $k, $v := .Config.Labels}}{{if eq $k "org.npmjs.patched.packages"}}yes{{end}}{{end}}' "${IMAGE_TAG}" 2>/dev/null || true)"
+LABEL_NPM="$(docker image inspect --format '{{index .Config.Labels "org.npmjs.patched.packages"}}' "${IMAGE_TAG}" 2>/dev/null || true)"
 
-EXPECTED_NODE="${2:-${EXPECTED_NODE:-${LABEL_NODE:-20.19.2}}}"
-EXPECTED_BROTLI="${3:-${EXPECTED_BROTLI:-${LABEL_BROTLI:-1.1.1}}}"
+EXPECTED_NODE="${2:-${EXPECTED_NODE:-${LABEL_NODE:-${DEFAULT_NODE}}}}"
+EXPECTED_BROTLI="${3:-${EXPECTED_BROTLI:-${LABEL_BROTLI:-${DEFAULT_BROTLI}}}}"
 case "${EXPECTED_BROTLI}" in
     1.0.[0-9]|1.1.0|1.2.0)
         echo "FAIL: Brotli ${EXPECTED_BROTLI} is affected by CVE-2026-111497 (fixed in 1.0.10, 1.1.1, 1.2.1)" >&2
         exit 1
         ;;
 esac
-EXPECTED_KIBANA="${4:-${EXPECTED_KIBANA:-${LABEL_KIBANA:-7.17.29}}}"
-if [ "${5+set}" = "set" ]; then
-    EXPECTED_FORM_DATA="$5"
-elif [ "${EXPECTED_FORM_DATA+set}" = "set" ]; then
-    EXPECTED_FORM_DATA="${EXPECTED_FORM_DATA}"
-elif [ "${HAS_LABEL_FORM_DATA}" = "yes" ]; then
-    EXPECTED_FORM_DATA="${LABEL_FORM_DATA}"
-else
-    EXPECTED_FORM_DATA="${DEFAULT_FORM_DATA}"
-fi
-if [ -n "${EXPECTED_FORM_DATA}" ] && [ "${EXPECTED_FORM_DATA}" != "none" ]; then
-    if is_vulnerable_form_data "${EXPECTED_FORM_DATA}"; then
-        echo "FAIL: form-data ${EXPECTED_FORM_DATA} is affected by CVE-2025-7783 (fixed in 2.5.4+, 3.0.4+, 4.0.4+)" >&2
+case "${EXPECTED_NODE}" in
+    20.[0-9].*|20.1[0-9].*)
+        echo "FAIL: Node.js ${EXPECTED_NODE} is affected by CVE-2025-55130 (fixed in 20.20.0+)" >&2
         exit 1
-    fi
+        ;;
+esac
+
+EXPECTED_KIBANA="${4:-${EXPECTED_KIBANA:-${LABEL_KIBANA:-${DEFAULT_KIBANA}}}}"
+if [ "${5+set}" = "set" ]; then
+    EXPECTED_NPM_PATCHES="$5"
+elif [ "${EXPECTED_NPM_PATCHES+set}" = "set" ]; then
+    EXPECTED_NPM_PATCHES="${EXPECTED_NPM_PATCHES}"
+elif [ "${HAS_LABEL_NPM}" = "yes" ]; then
+    EXPECTED_NPM_PATCHES="${LABEL_NPM}"
+else
+    EXPECTED_NPM_PATCHES="${DEFAULT_NPM_PATCHES}"
 fi
 
 NODE_BIN="$(docker run --rm --entrypoint /bin/bash "${IMAGE_TAG}" -c '
@@ -64,7 +63,7 @@ if [ -x /usr/share/kibana/node/bin/node ]; then
 elif [ -x /usr/share/kibana/node/glibc-217/bin/node ]; then
     echo "/usr/share/kibana/node/glibc-217/bin/node"
 else
-    find /usr/share/kibana/node -maxdepth 4 -name node -type f -executable 2>/dev/null | sed -n '1p' || true
+    find /usr/share/kibana/node -maxdepth 4 -name node -type f -executable 2>/dev/null | sed -n "1p" || true
 fi
 ')"
 
@@ -74,29 +73,47 @@ if [ -z "${NODE_BIN}" ]; then
 fi
 
 echo "=== Verifying ${IMAGE_TAG} ==="
-echo "Expected: Kibana=${EXPECTED_KIBANA}, Node=${EXPECTED_NODE}, Brotli=${EXPECTED_BROTLI}, form-data=${EXPECTED_FORM_DATA:-any-safe-or-absent}"
+echo "Expected: Kibana=${EXPECTED_KIBANA}, Node=${EXPECTED_NODE}, Brotli=${EXPECTED_BROTLI}, npm-patches=${EXPECTED_NPM_PATCHES:-any-safe-or-absent}"
 echo "Node binary: ${NODE_BIN}"
 echo ""
 
-# 1. Version Check
-echo "--- [1/6] Node & Brotli version check ---"
+# 1. Version & engines.node Check
+echo "--- [1/6] Node, Brotli & engines.node version check ---"
 VERSION_OUTPUT="$(docker run --rm --entrypoint "${NODE_BIN}" "${IMAGE_TAG}" \
     -p "({ node: process.versions.node, brotli: process.versions.brotli, arch: process.arch, modules: process.versions.modules, v8: process.versions.v8, openssl: process.versions.openssl, icu: process.versions.icu })")"
 echo "${VERSION_OUTPUT}"
 
-docker run --rm --entrypoint "${NODE_BIN}" "${IMAGE_TAG}" -e "
-const expectedNode = '${EXPECTED_NODE}';
-const expectedBrotli = '${EXPECTED_BROTLI}';
+docker run --rm \
+    -e "EXPECTED_NODE=${EXPECTED_NODE}" \
+    -e "EXPECTED_BROTLI=${EXPECTED_BROTLI}" \
+    -e "NODE_BIN=${NODE_BIN}" \
+    --entrypoint /bin/bash "${IMAGE_TAG}" -c '
+set -euo pipefail
+"${NODE_BIN}" -e "
+const expectedNode = process.env.EXPECTED_NODE;
+const expectedBrotli = process.env.EXPECTED_BROTLI;
 if (process.versions.node !== expectedNode) {
-    console.error('FAIL: expected node ' + expectedNode + ', got ' + process.versions.node);
+    console.error(\"FAIL: expected node \" + expectedNode + \", got \" + process.versions.node);
     process.exit(1);
 }
 if (process.versions.brotli !== expectedBrotli) {
-    console.error('FAIL: expected brotli ' + expectedBrotli + ', got ' + process.versions.brotli);
+    console.error(\"FAIL: expected brotli \" + expectedBrotli + \", got \" + process.versions.brotli);
     process.exit(1);
 }
-console.log('PASS: version check OK');
+const pkg = require(\"/usr/share/kibana/package.json\");
+const engineNode = pkg && pkg.engines && pkg.engines.node;
+if (engineNode !== expectedNode) {
+    console.error(\"FAIL: expected /usr/share/kibana/package.json engines.node=\" + expectedNode + \", got \" + engineNode);
+    process.exit(1);
+}
+console.log(\"PASS: node, brotli & engines.node check OK\");
 "
+PKG_OWNER="$(stat -c "%U:%G" /usr/share/kibana/package.json)"
+if [ "${PKG_OWNER}" != "kibana:root" ]; then
+    echo "FAIL: expected kibana:root ownership on /usr/share/kibana/package.json, got ${PKG_OWNER}"
+    exit 1
+fi
+'
 echo ""
 
 # 2. Dynamic Linking & Brotli Functional Check
@@ -126,112 +143,219 @@ console.log('zlib brotli OK');
 "
 echo ""
 
-# 3. form-data (CVE-2025-7783) Remediation & Functional Check
-echo "--- [3/6] form-data (CVE-2025-7783) remediation & functional check ---"
+# 3. Tracked npm CVE Remediation & Functional Check
+echo "--- [3/6] npm CVE remediation & functional check ---"
 docker run --rm \
-    -e "EXPECTED_FORM_DATA=${EXPECTED_FORM_DATA}" \
+    -e "EXPECTED_NPM_PATCHES=${EXPECTED_NPM_PATCHES}" \
     -e "NODE_BIN=${NODE_BIN}" \
-    --entrypoint /bin/bash "${IMAGE_TAG}" -c "$(declare -f is_vulnerable_form_data)"$'\n''
-set -euo pipefail
-PKGS="$(find /usr/share/kibana -type f -path "*/node_modules/form-data/package.json" | sort)"
-if [ "${EXPECTED_FORM_DATA}" = "none" ]; then
-    if [ -n "${PKGS}" ]; then
-        echo "FAIL: expected no form-data packages under /usr/share/kibana, found:"
-        echo "${PKGS}"
-        exit 1
-    fi
-    echo "PASS: no form-data packages found under /usr/share/kibana"
-    exit 0
-fi
+    --entrypoint "${NODE_BIN}" "${IMAGE_TAG}" -e '
+const fs = require("fs");
+const path = require("path");
+const { execFileSync } = require("child_process");
 
-if [ -z "${PKGS}" ]; then
-    if [ -z "${EXPECTED_FORM_DATA}" ]; then
-        echo "PASS: no form-data packages found under /usr/share/kibana"
-        exit 0
-    fi
-    echo "FAIL: expected form-data ${EXPECTED_FORM_DATA}, but no node_modules/form-data found under /usr/share/kibana"
-    exit 1
-fi
+const TRACKED = ["form-data", "axios", "lodash", "handlebars", "cross-spawn", "basic-ftp"];
+const expectedSpec = (process.env.EXPECTED_NPM_PATCHES || "").trim();
 
-while IFS= read -r pkg; do
-    [ -n "${pkg}" ] || continue
-    dir="$(dirname "${pkg}")"
-    fd_js="${dir}/lib/form_data.js"
-    actual_ver="$("${NODE_BIN}" -p "require(\"${pkg}\").version")"
-    echo "Found ${dir} (version=${actual_ver})"
-    if is_vulnerable_form_data "${actual_ver}"; then
-        echo "FAIL: form-data ${actual_ver} at ${dir} is affected by CVE-2025-7783"
-        exit 1
-    fi
-    if [ -n "${EXPECTED_FORM_DATA}" ]; then
-        actual_major="${actual_ver%%.*}"
-        expected_major="${EXPECTED_FORM_DATA%%.*}"
-        if [ "${actual_major}" != "${expected_major}" ]; then
-            echo "FAIL: expected form-data major ${expected_major} (${EXPECTED_FORM_DATA}) at ${dir}, got ${actual_ver}"
-            exit 1
-        fi
-        cmp="$("${NODE_BIN}" -e "
-            const parse = v => v.split(\"-\")[0].split(\".\").map(n => parseInt(n, 10) || 0);
-            const a = parse(process.argv[1]), b = parse(process.argv[2]);
-            for (let i = 0; i < 3; i++) { if (a[i] !== b[i]) { console.log(a[i] < b[i] ? -1 : 1); process.exit(0); } }
-            console.log(0);
-        " "${actual_ver}" "${EXPECTED_FORM_DATA}")"
-        if [ "${cmp}" -lt 0 ]; then
-            echo "FAIL: expected form-data >= ${EXPECTED_FORM_DATA} at ${dir}, got ${actual_ver}"
-            exit 1
-        fi
-    fi
-    if [ ! -f "${fd_js}" ]; then
-        echo "FAIL: missing ${fd_js}"
-        exit 1
-    fi
-    if grep -q "Math.random" "${fd_js}"; then
-        echo "FAIL: ${fd_js} still uses Math.random"
-        exit 1
-    fi
-    if ! grep -q "crypto" "${fd_js}"; then
-        echo "FAIL: ${fd_js} does not reference crypto"
-        exit 1
-    fi
-    BAD_OWNERS="$(find "${dir}" \( ! -user kibana -o ! -group root \) -print | sed -n "1,5p")"
-    if [ -n "${BAD_OWNERS}" ]; then
-        echo "FAIL: non-kibana:root ownership found under ${dir}:"
-        echo "${BAD_OWNERS}"
-        exit 1
-    fi
-    "${NODE_BIN}" -e "
-        const fs = require(\"fs\");
-        const FormData = require(\"${dir}\");
-        const f1 = new FormData();
-        const f2 = new FormData();
-        const b1 = f1.getBoundary();
-        const b2 = f2.getBoundary();
-        if (!b1 || !b2 || b1 === b2) {
-            console.error(\"FAIL: invalid or non-unique boundaries:\", b1, b2);
-            process.exit(1);
-        }
-        f1.append(\"k\", \"v\");
-        const buf = f1.getBuffer().toString(\"utf8\");
-        if (!buf.includes(b1) || !buf.includes(\"v\")) {
-            console.error(\"FAIL: getBuffer output missing boundary or value\");
-            process.exit(1);
-        }
-        if (fs.existsSync(\"/usr/share/kibana/node_modules/axios\")) {
-            const axiosMod = require(\"/usr/share/kibana/node_modules/axios\");
-            const axios = typeof axiosMod.create === \"function\" ? axiosMod : axiosMod.default;
-            const headers = f1.getHeaders();
-            if (!axios || typeof axios.create !== \"function\" || !headers[\"content-type\"] || !headers[\"content-type\"].includes(b1)) {
-                console.error(\"FAIL: axios/FormData compatibility check failed\");
-                process.exit(1);
-            }
-            axios.create({ headers });
-            console.log(\"PASS: axios compatibility check OK\");
-        } else {
-            console.log(\"INFO: /usr/share/kibana/node_modules/axios not present; skipping axios compatibility check\");
-        }
-        console.log(\"PASS: form-data functional check OK (boundary=\" + b1 + \")\");
-    "
-done <<< "${PKGS}"
+function parse(v) {
+  return String(v).split("-")[0].split(".").map(n => parseInt(n, 10) || 0);
+}
+function cmp(a, b) {
+  const pa = parse(a), pb = parse(b);
+  for (let i = 0; i < 3; i++) {
+    if (pa[i] !== pb[i]) return pa[i] < pb[i] ? -1 : 1;
+  }
+  return 0;
+}
+function vulnReason(pkg, ver) {
+  const [maj] = parse(ver);
+  if (pkg === "form-data") {
+    if ((maj <= 2 && cmp(ver, "2.5.4") < 0) || (maj === 3 && cmp(ver, "3.0.4") < 0) || (maj === 4 && cmp(ver, "4.0.4") < 0)) {
+      return "CVE-2025-7783 (fixed in 2.5.4+, 3.0.4+, 4.0.4+)";
+    }
+  } else if (pkg === "axios") {
+    if ((maj === 0 && cmp(ver, "0.31.1") < 0) || (maj === 1 && cmp(ver, "1.15.2") < 0)) {
+      return "CVE-2025-62718 / CVE-2026-42043 / CVE-2026-42044 / CVE-2026-42264 (fixed in 0.31.1+, 1.15.2+)";
+    }
+  } else if (pkg === "lodash") {
+    if (maj === 4 && cmp(ver, "4.18.1") < 0) {
+      return "CVE-2026-4800 (fixed in 4.18.1+)";
+    }
+  } else if (pkg === "handlebars") {
+    if (maj === 4 && cmp(ver, "4.7.10") < 0) {
+      return "CVE-2026-106445 / CVE-2026-106446 (fixed in 4.7.10+)";
+    }
+  } else if (pkg === "cross-spawn") {
+    if ((maj <= 6 && cmp(ver, "6.0.7") < 0) || (maj === 7 && cmp(ver, "7.1.0") < 0)) {
+      return "CVE-2026-137199 (fixed in 6.0.7+, 7.1.0+)";
+    }
+  } else if (pkg === "basic-ftp") {
+    if (cmp(ver, "5.2.0") < 0) {
+      return "CVE-2026-27699 (fixed in 5.2.0+)";
+    }
+  }
+  return null;
+}
+
+function findPackageDirs(pkg) {
+  const out = execFileSync(
+    "find",
+    ["/usr/share/kibana", "-type", "d", "-path", "*/node_modules/" + pkg, "-prune", "-print"],
+    { encoding: "utf8" }
+  ).trim();
+  if (!out) return [];
+  const dirs = [];
+  for (const d of out.split("\n").filter(Boolean).sort()) {
+    if (fs.existsSync(path.join(d, "package.json"))) dirs.push(d);
+  }
+  return dirs;
+}
+
+function checkOwnership(dir) {
+  const bad = execFileSync(
+    "find",
+    [dir, "(", "!", "-user", "kibana", "-o", "!", "-group", "root", ")", "-print"],
+    { encoding: "utf8" }
+  ).trim();
+  if (bad) {
+    console.error("FAIL: non-kibana:root ownership under " + dir + ":\n" + bad.split("\n").slice(0, 5).join("\n"));
+    process.exit(1);
+  }
+}
+
+function smokeTest(pkg, dir) {
+  const mod = require(dir);
+  if (pkg === "form-data") {
+    const fdJs = path.join(dir, "lib/form_data.js");
+    const src = fs.readFileSync(fdJs, "utf8");
+    if (src.includes("Math.random")) {
+      throw new Error(fdJs + " still uses Math.random");
+    }
+    if (!src.includes("crypto")) {
+      throw new Error(fdJs + " does not reference crypto");
+    }
+    const f1 = new mod(), f2 = new mod();
+    const b1 = f1.getBoundary(), b2 = f2.getBoundary();
+    if (!b1 || !b2 || b1 === b2) {
+      throw new Error("invalid or non-unique boundaries: " + b1 + " vs " + b2);
+    }
+    f1.append("k", "v");
+    const buf = f1.getBuffer().toString("utf8");
+    if (!buf.includes(b1) || !buf.includes("v")) {
+      throw new Error("getBuffer output missing boundary or value");
+    }
+  } else if (pkg === "axios") {
+    const ax = typeof mod.create === "function" ? mod : mod.default;
+    if (!ax || typeof ax.create !== "function") {
+      throw new Error("axios.create missing");
+    }
+    const fdPath = "/usr/share/kibana/node_modules/form-data";
+    if (fs.existsSync(fdPath)) {
+      const FormData = require(fdPath);
+      const fd = new FormData();
+      const b = fd.getBoundary();
+      const headers = fd.getHeaders();
+      if (!headers["content-type"] || !headers["content-type"].includes(b)) {
+        throw new Error("axios/FormData header check failed");
+      }
+      ax.create({ headers });
+    }
+  } else if (pkg === "lodash") {
+    if (mod.template("hi <%= name %>")({ name: "kibana" }) !== "hi kibana") {
+      throw new Error("lodash.template check failed");
+    }
+  } else if (pkg === "handlebars") {
+    if (mod.compile("hi {{name}}")({ name: "kibana" }) !== "hi kibana") {
+      throw new Error("handlebars.compile check failed");
+    }
+  } else if (pkg === "cross-spawn") {
+    if (typeof mod.sync !== "function") {
+      throw new Error("cross-spawn.sync missing");
+    }
+  } else if (pkg === "basic-ftp") {
+    if (typeof mod.Client !== "function") {
+      throw new Error("basic-ftp.Client missing");
+    }
+  }
+}
+
+const expectedMap = new Map();
+if (expectedSpec && expectedSpec !== "none") {
+  for (const token of expectedSpec.split(/\s+/).filter(Boolean)) {
+    const idx = token.indexOf("=");
+    if (idx <= 0 || idx === token.length - 1) {
+      console.error("FAIL: invalid EXPECTED_NPM_PATCHES token: " + token);
+      process.exit(1);
+    }
+    expectedMap.set(token.slice(0, idx), token.slice(idx + 1));
+  }
+}
+
+let failures = 0;
+const allPkgs = [...new Set([...TRACKED, ...expectedMap.keys()])];
+for (const pkg of allPkgs) {
+  const dirs = findPackageDirs(pkg);
+  const expectedVer = expectedMap.get(pkg);
+  if (expectedSpec === "none") {
+    if (dirs.length > 0) {
+      console.error("FAIL: expected no " + pkg + " packages, found: " + dirs.join(", "));
+      failures++;
+    }
+    continue;
+  }
+  if (expectedVer && dirs.length === 0) {
+    console.error("FAIL: expected " + pkg + ">=" + expectedVer + ", but none found under /usr/share/kibana");
+    failures++;
+    continue;
+  }
+  // Also scan nested copies (e.g., axios/node_modules/form-data)
+  if (pkg === "form-data") {
+    const nestedOut = execFileSync(
+      "find",
+      ["/usr/share/kibana", "-type", "f", "-path", "*/node_modules/form-data/package.json"],
+      { encoding: "utf8" }
+    ).trim();
+    for (const f of nestedOut.split("\n").filter(Boolean)) {
+      const d = path.dirname(f);
+      if (!dirs.includes(d)) dirs.push(d);
+    }
+    dirs.sort();
+  }
+  for (const dir of dirs) {
+    const ver = require(path.join(dir, "package.json")).version;
+    const reason = vulnReason(pkg, ver);
+    if (reason) {
+      console.error("FAIL: " + dir + " (" + pkg + "@" + ver + ") is affected by " + reason);
+      failures++;
+      continue;
+    }
+    if (expectedVer) {
+      if (parse(ver)[0] !== parse(expectedVer)[0]) {
+        console.error("FAIL: " + dir + " major mismatch: expected " + expectedVer + ", got " + ver);
+        failures++;
+        continue;
+      }
+      if (cmp(ver, expectedVer) < 0) {
+        console.error("FAIL: " + dir + " expected >= " + expectedVer + ", got " + ver);
+        failures++;
+        continue;
+      }
+    }
+    checkOwnership(dir);
+    try {
+      smokeTest(pkg, dir);
+      console.log("PASS: " + pkg + "@" + ver + " (" + dir + ")");
+    } catch (err) {
+      console.error("FAIL: smoke test for " + pkg + "@" + ver + " (" + dir + "): " + err.message);
+      failures++;
+    }
+  }
+}
+
+if (failures > 0) {
+  console.error("FAIL: " + failures + " npm CVE check(s) failed");
+  process.exit(1);
+}
+console.log("PASS: all tracked npm CVE checks OK");
 '
 echo ""
 
