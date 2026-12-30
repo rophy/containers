@@ -107,7 +107,13 @@ docker run --rm --entrypoint /bin/bash docker.elastic.co/kibana/kibana:8.19.26 -
 - **跨 major（37 個）**：`tar@6.2.1`（1 CRITICAL `CVE-2026-59873` + 21 HIGH）、`nodemailer@6.9.9`（5 HIGH）、`@hapi/content@5.0.2`（3 HIGH）、`domutils@3.0.1`（2 HIGH）、`basic-ftp@5.3.1`（1 HIGH `CVE-2026-102990` → `6.2.1`）、`decode-uri-component@0.2.2`（1 HIGH）、`ip-address@9.0.5`（1 HIGH）、`js-cookie@2.2.1`（1 HIGH）、`parse5@7.1.2`（1 HIGH）。
 - **上游無修補（2 個）**：`extract-zip@2.0.1`（2 HIGH）。
 
-### 4.2 `verify.sh` 實測輸出（`kibana:7.17.29-node-20.20.2-fast-verify`，本地允許 prebuilt Brotli `1.1.0`）
+### 4.2 `verify.sh` 實測輸出（`kibana:7.17.29-node-20.20.2-fast-verify`，本地 test-only 放寬 prebuilt Brotli `1.1.0`）
+
+> **說明：** 本地 fast-verify 映像檔使用官方 prebuilt `node-v20.20.2-linux-x64.tar.xz`（含 Brotli `1.1.0`），因此以下輸出僅在執行管線中暫時放寬 Brotli `1.1.0` 檢查；**正式 `kibana/verify.sh` 本身未修改，預設仍會拒絕 Brotli `1.1.0`（見 §4.3）**。
+
+```bash
+sed 's/1\.1\.0|1\.2\.0/1.2.0/' ./kibana/verify.sh | bash -s -- kibana:7.17.29-node-20.20.2-fast-verify 20.20.2 1.1.0 7.17.29
+```
 
 ```text
 === Verifying kibana:7.17.29-node-20.20.2-fast-verify ===
