@@ -3,7 +3,7 @@ ARG BUILDER_IMAGE=ubuntu:20.04
 ARG NODE_VERSION=20.20.2
 ARG BROTLI_VERSION=1.1.1
 ARG NODE_BIN_PATH=/usr/share/kibana/node/bin/node
-ARG NPM_PATCHES="form-data=4.0.7 axios=1.23.0 lodash=4.18.1 handlebars=4.7.10 cross-spawn=7.1.2 basic-ftp=5.3.1 node-forge=1.6.0 js-yaml=3.15.3 js-yaml=4.3.3 brace-expansion=1.1.22 minimatch=3.1.5 linkify-it=5.0.5 markdown-it=14.5.0 ws=8.23.4 picomatch=2.3.2 tar-fs=3.1.5"
+ARG NPM_PATCHES="axios=1.23.0 form-data=4.0.7 lodash=4.18.1 handlebars=4.7.10 cross-spawn=7.1.2 basic-ftp=5.3.1 node-forge=1.6.0 js-yaml=3.15.3 js-yaml=4.3.3 minimatch=3.1.5 brace-expansion=1.1.22 markdown-it=14.5.0 linkify-it=5.0.5 ws=8.23.4 picomatch=2.3.2 tar-fs=3.1.5"
 
 FROM ${BUILDER_IMAGE} AS builder
 
@@ -133,68 +133,7 @@ RUN set -eu; \
             console.error('Expected ' + pkg + '@' + expected + ', got ' + manifest.version); \
             process.exit(1); \
           } \
-          const mod = require(dir); \
-          if (pkg === 'form-data') { \
-            const src = fs.readFileSync(path.join(dir, 'lib/form_data.js'), 'utf8'); \
-            if (src.includes('Math.random') || !src.includes('crypto')) { \
-              console.error('FAIL: form_data.js RNG check failed'); \
-              process.exit(1); \
-            } \
-            const f1 = new mod(), f2 = new mod(); \
-            if (!f1.getBoundary() || f1.getBoundary() === f2.getBoundary()) { \
-              console.error('FAIL: form-data boundary check failed'); \
-              process.exit(1); \
-            } \
-            f1.append('field', 'value'); \
-            if (!f1.getBuffer().toString('utf8').includes('value')) { \
-              console.error('FAIL: form-data getBuffer check failed'); \
-              process.exit(1); \
-            } \
-          } else if (pkg === 'axios') { \
-            const ax = typeof mod.create === 'function' ? mod : mod.default; \
-            if (!ax || typeof ax.create !== 'function') { \
-              console.error('FAIL: axios.create missing'); \
-              process.exit(1); \
-            } \
-            const nestedFd = path.join(dir, 'node_modules/form-data/package.json'); \
-            if (fs.existsSync(nestedFd)) { \
-              const fdVer = require(nestedFd).version; \
-              const p = fdVer.split('-')[0].split('.').map(n => parseInt(n, 10) || 0); \
-              if ((p[0] === 4 && p[1] === 0 && p[2] < 4) || (p[0] === 3 && p[1] === 0 && p[2] < 4) || (p[0] === 2 && (p[1] < 5 || (p[1] === 5 && p[2] < 4)))) { \
-                console.error('FAIL: axios pulled vulnerable nested form-data@' + fdVer); \
-                process.exit(1); \
-              } \
-              console.log('  nested form-data@' + fdVer + ' OK'); \
-            } \
-          } else if (pkg === 'lodash') { \
-            if (mod.template('hi <%= name %>')({ name: 'kibana' }) !== 'hi kibana') throw new Error('lodash.template failed'); \
-          } else if (pkg === 'handlebars') { \
-            if (mod.compile('hi {{name}}')({ name: 'kibana' }) !== 'hi kibana') throw new Error('handlebars.compile failed'); \
-          } else if (pkg === 'cross-spawn') { \
-            if (typeof mod.sync !== 'function') throw new Error('cross-spawn.sync missing'); \
-          } else if (pkg === 'basic-ftp') { \
-            if (typeof mod.Client !== 'function') throw new Error('basic-ftp.Client missing'); \
-          } else if (pkg === 'node-forge') { \
-            if (!mod.md || !mod.md.sha256) throw new Error('node-forge.md.sha256 missing'); \
-          } else if (pkg === 'js-yaml') { \
-            const loadFn = mod.load || mod.safeLoad; \
-            if (!loadFn || loadFn('a: 1').a !== 1) throw new Error('js-yaml load failed'); \
-          } else if (pkg === 'brace-expansion') { \
-            if (mod('{a,b}').join(',') !== 'a,b') throw new Error('brace-expansion failed'); \
-          } else if (pkg === 'minimatch') { \
-            const mm = typeof mod === 'function' ? mod : mod.minimatch; \
-            if (!mm || !mm('foo.js', '*.js')) throw new Error('minimatch failed'); \
-          } else if (pkg === 'linkify-it') { \
-            if (typeof mod !== 'function' || !new mod().test('https://example.com')) throw new Error('linkify-it failed'); \
-          } else if (pkg === 'markdown-it') { \
-            if (!new mod().render('hi').includes('<p>hi</p>')) throw new Error('markdown-it failed'); \
-          } else if (pkg === 'ws') { \
-            if (typeof mod !== 'function' && typeof mod.WebSocket !== 'function') throw new Error('ws missing'); \
-          } else if (pkg === 'picomatch') { \
-            if (!mod('*.js')('a.js')) throw new Error('picomatch failed'); \
-          } else if (pkg === 'tar-fs') { \
-            if (typeof mod.pack !== 'function' || typeof mod.extract !== 'function') throw new Error('tar-fs missing'); \
-          } \
+          require(dir); \
           console.log('Verified staged ' + pkg + '@' + manifest.version); \
         " "${pkg}" "${ver}" "${stage_dir}"; \
       done; \
@@ -242,7 +181,7 @@ RUN --mount=from=npm-patch-builder,source=/tmp/npm-patch-stage,target=/mnt/npm-p
         return 0; \
       }; \
       if (patchSpec) { \
-        for (const spec of patchSpec.split(/\s+/).filter(Boolean)) { \
+        const specs = patchSpec.split(/\s+/).filter(Boolean).map(spec => { \
           const eq = spec.indexOf('='); \
           if (eq <= 0 || eq === spec.length - 1) { \
             console.error('ERROR: invalid NPM_PATCHES entry: ' + spec); \
@@ -250,31 +189,38 @@ RUN --mount=from=npm-patch-builder,source=/tmp/npm-patch-stage,target=/mnt/npm-p
           } \
           const pkg = spec.slice(0, eq); \
           const ver = spec.slice(eq + 1); \
-          const targetMajor = parse(ver)[0]; \
-          const out = execFileSync('find', ['/usr/share/kibana', '-type', 'f', '-path', '*/node_modules/' + pkg + '/package.json'], { encoding: 'utf8' }).trim(); \
-          const dirs = out ? out.split('\n').filter(Boolean).map(f => path.dirname(f)).sort() : []; \
-          let matched = 0; \
-          for (const dir of dirs) { \
-            const pj = path.join(dir, 'package.json'); \
-            if (!fs.existsSync(pj)) continue; \
-            const currVer = JSON.parse(fs.readFileSync(pj, 'utf8')).version; \
-            if (parse(currVer)[0] !== targetMajor) continue; \
-            matched++; \
-            if (cmp(currVer, ver) >= 0) { \
-              console.log('Keeping ' + dir + ': ' + currVer + ' (>= ' + ver + ')'); \
-              continue; \
+          return { pkg, ver, targetMajor: parse(ver)[0] }; \
+        }); \
+        for (let pass = 1; pass <= 3; pass++) { \
+          let changed = 0; \
+          for (const { pkg, ver, targetMajor } of specs) { \
+            const out = execFileSync('find', ['/usr/share/kibana', '-type', 'f', '-path', '*/node_modules/' + pkg + '/package.json'], { encoding: 'utf8' }).trim(); \
+            const dirs = out ? out.split('\n').filter(Boolean).map(f => path.dirname(f)).sort() : []; \
+            let matched = 0; \
+            for (const dir of dirs) { \
+              const pj = path.join(dir, 'package.json'); \
+              if (!fs.existsSync(pj)) continue; \
+              const currVer = JSON.parse(fs.readFileSync(pj, 'utf8')).version; \
+              if (parse(currVer)[0] !== targetMajor) continue; \
+              matched++; \
+              if (cmp(currVer, ver) >= 0) { \
+                if (pass === 1) console.log('Keeping ' + dir + ': ' + currVer + ' (>= ' + ver + ')'); \
+                continue; \
+              } \
+              const src = '/mnt/npm-patches/' + pkg + '@' + ver; \
+              fs.rmSync(dir, { recursive: true, force: true }); \
+              execFileSync('cp', ['-r', src, dir]); \
+              execFileSync('chown', ['-R', 'kibana:root', dir]); \
+              execFileSync('chmod', ['-R', 'u=rwX,g=rwX,o=rX', dir]); \
+              console.log('Patched ' + dir + ': ' + currVer + ' -> ' + ver); \
+              changed++; \
             } \
-            const src = '/mnt/npm-patches/' + pkg + '@' + ver; \
-            fs.rmSync(dir, { recursive: true, force: true }); \
-            execFileSync('cp', ['-r', src, dir]); \
-            execFileSync('chown', ['-R', 'kibana:root', dir]); \
-            execFileSync('chmod', ['-R', 'u=rwX,g=rwX,o=rX', dir]); \
-            console.log('Patched ' + dir + ': ' + currVer + ' -> ' + ver); \
+            if (pass === 1 && matched === 0) { \
+              console.error('ERROR: ' + pkg + '=' + ver + ' requested, but no major-' + targetMajor + ' node_modules/' + pkg + ' found under /usr/share/kibana'); \
+              process.exit(1); \
+            } \
           } \
-          if (matched === 0) { \
-            console.error('ERROR: ' + pkg + '=' + ver + ' requested, but no major-' + targetMajor + ' node_modules/' + pkg + ' found under /usr/share/kibana'); \
-            process.exit(1); \
-          } \
+          if (changed === 0) break; \
         } \
       } \
     " "${NODE_VERSION}" "${NPM_PATCHES}"

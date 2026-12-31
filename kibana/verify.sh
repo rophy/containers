@@ -4,7 +4,7 @@ set -euo pipefail
 DEFAULT_KIBANA="${EXPECTED_KIBANA:-7.17.29}"
 DEFAULT_NODE="${EXPECTED_NODE:-20.20.2}"
 DEFAULT_BROTLI="${EXPECTED_BROTLI:-1.1.1}"
-DEFAULT_NPM_PATCHES_VAL="form-data=4.0.7 axios=1.23.0 lodash=4.18.1 handlebars=4.7.10 cross-spawn=7.1.2 basic-ftp=5.3.1 node-forge=1.6.0 js-yaml=3.15.3 js-yaml=4.3.3 brace-expansion=1.1.22 minimatch=3.1.5 linkify-it=5.0.5 markdown-it=14.5.0 ws=8.23.4 picomatch=2.3.2 tar-fs=3.1.5"
+DEFAULT_NPM_PATCHES_VAL="axios=1.23.0 form-data=4.0.7 lodash=4.18.1 handlebars=4.7.10 cross-spawn=7.1.2 basic-ftp=5.3.1 node-forge=1.6.0 js-yaml=3.15.3 js-yaml=4.3.3 minimatch=3.1.5 brace-expansion=1.1.22 markdown-it=14.5.0 linkify-it=5.0.5 ws=8.23.4 picomatch=2.3.2 tar-fs=3.1.5"
 
 if [ "${EXPECTED_NPM_PATCHES+set}" = "set" ]; then
     DEFAULT_NPM_PATCHES="${EXPECTED_NPM_PATCHES}"
@@ -120,7 +120,7 @@ echo ""
 echo "--- [2/6] Dynamic linking & zlib Brotli functional check ---"
 LDD_OUTPUT="$(docker run --rm --entrypoint /bin/bash "${IMAGE_TAG}" -c "ldd ${NODE_BIN}")"
 echo "${LDD_OUTPUT}"
-if echo "${LDD_OUTPUT}" | grep -qi "not found"; then
+if grep -qi "not found" <<< "${LDD_OUTPUT}"; then
     echo "FAIL: missing shared library detected in ldd output"
     exit 1
 fi
@@ -187,7 +187,7 @@ function vulnReason(pkg, ver) {
   } else if (pkg === "cross-spawn") {
     if ((maj <= 6 && cmp(ver, "6.0.7") < 0) || (maj === 7 && cmp(ver, "7.1.0") < 0)) return "CVE-2026-137199 (fixed in 6.0.7+, 7.1.0+)";
   } else if (pkg === "basic-ftp") {
-    if (cmp(ver, "5.2.0") < 0) return "CVE-2026-27699 (fixed in 5.2.0+)";
+    if (cmp(ver, "5.3.1") < 0) return "CVE-2026-27699 / CVE-2026-39983 (fixed in 5.3.1+)";
   } else if (pkg === "node-forge") {
     if (maj === 1 && cmp(ver, "1.5.0") < 0) return "CVE-2025-12816..CVE-2026-159083 (fixed in 1.5.0+)";
   } else if (pkg === "js-yaml") {
@@ -197,13 +197,25 @@ function vulnReason(pkg, ver) {
       return "CVE-2026-13149..CVE-2026-102278 (fixed in 1.1.20+, 2.1.6+, 3.0.8+)";
     }
   } else if (pkg === "minimatch") {
-    if ((maj === 3 && cmp(ver, "3.1.4") < 0) || (maj === 5 && cmp(ver, "5.1.8") < 0) || (maj === 9 && cmp(ver, "9.0.7") < 0)) {
-      return "CVE-2026-26996 / CVE-2026-27903 / CVE-2026-27904 (fixed in 3.1.4+, 5.1.8+, 9.0.7+)";
+    if (
+      (maj === 3 && cmp(ver, "3.1.4") < 0) ||
+      (maj === 4 && cmp(ver, "4.2.6") < 0) ||
+      (maj === 5 && cmp(ver, "5.1.8") < 0) ||
+      (maj === 6 && cmp(ver, "6.2.3") < 0) ||
+      (maj === 7 && cmp(ver, "7.4.9") < 0) ||
+      (maj === 8 && cmp(ver, "8.0.7") < 0) ||
+      (maj === 9 && cmp(ver, "9.0.7") < 0)
+    ) {
+      return "CVE-2026-26996 / CVE-2026-27903 / CVE-2026-27904 (fixed in 3.1.4+, 4.2.6+, 5.1.8+, 6.2.3+, 7.4.9+, 8.0.7+, 9.0.7+)";
     }
   } else if (pkg === "linkify-it") {
-    if (maj === 5 && cmp(ver, "5.0.2") < 0) return "CVE-2026-48801 / CVE-2026-59887 (fixed in 5.0.2+)";
+    if ((maj === 3 && cmp(ver, "3.0.3") < 0) || (maj === 4 && cmp(ver, "4.0.1") < 0) || (maj === 5 && cmp(ver, "5.0.2") < 0)) {
+      return "CVE-2026-48801 / CVE-2026-59887 (fixed in 3.0.3+, 4.0.1+, 5.0.2+)";
+    }
   } else if (pkg === "markdown-it") {
-    if (maj === 14 && cmp(ver, "14.3.3") < 0) return "CVE-2026-111758 / CVE-2026-111759 (fixed in 14.3.3+)";
+    if ((maj === 12 && cmp(ver, "12.3.2") < 0) || (maj === 13 && cmp(ver, "13.0.2") < 0) || (maj === 14 && cmp(ver, "14.3.3") < 0)) {
+      return "CVE-2026-111758 / CVE-2026-111759 (fixed in 12.3.2+, 13.0.2+, 14.3.3+)";
+    }
   } else if (pkg === "ws") {
     if ((maj === 7 && cmp(ver, "7.5.14") < 0) || (maj === 8 && cmp(ver, "8.23.0") < 0)) return "CVE-2026-48779 / CVE-2026-140009 (fixed in 7.5.14+, 8.23.0+)";
   } else if (pkg === "picomatch") {
@@ -432,7 +444,7 @@ echo "PASS: node_version_validator.js exited 0"
 
 KIBANA_VER_OUT="$(docker run --rm --entrypoint /usr/share/kibana/bin/kibana "${IMAGE_TAG}" --version)"
 echo "kibana --version: ${KIBANA_VER_OUT}"
-if ! echo "${KIBANA_VER_OUT}" | grep -Fxq -- "${EXPECTED_KIBANA}"; then
+if ! grep -Fxq -- "${EXPECTED_KIBANA}" <<< "${KIBANA_VER_OUT}"; then
     echo "FAIL: expected kibana version line '${EXPECTED_KIBANA}', got '${KIBANA_VER_OUT}'"
     exit 1
 fi
@@ -490,9 +502,9 @@ if [ -n "${ELASTICSEARCH_HOSTS:-}" ]; then
         exit 1
     fi
     LIVE_LOGS="$(docker logs "${CONTAINER_ID}" 2>&1 || true)"
-    if echo "${LIVE_LOGS}" | grep -Fq "Could not sanitize task definitions"; then
+    if grep -Fq "Could not sanitize task definitions" <<< "${LIVE_LOGS}"; then
         echo "FAIL: container log contains 'Could not sanitize task definitions'"
-        echo "${LIVE_LOGS}" | grep -F "Could not sanitize task definitions" | head -n 10
+        grep -F -m 10 "Could not sanitize task definitions" <<< "${LIVE_LOGS}"
         exit 1
     fi
     echo "PASS: live container logs contain no task definition sanitization errors"
