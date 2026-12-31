@@ -1,9 +1,9 @@
 ARG KIBANA_VERSION=7.17.29
 ARG BUILDER_IMAGE=ubuntu:20.04
-ARG NODE_VERSION=20.19.2
+ARG NODE_VERSION=20.20.2
 ARG BROTLI_VERSION=1.1.1
 ARG NODE_BIN_PATH=/usr/share/kibana/node/bin/node
-ARG FORM_DATA_VERSION=4.0.7
+ARG NPM_PATCHES="axios=1.23.0 form-data=4.0.7 lodash=4.18.1 handlebars=4.7.10 cross-spawn=7.1.2 basic-ftp=5.3.1 node-forge=1.6.0 js-yaml=3.15.3 js-yaml=4.3.3 minimatch=3.1.5 brace-expansion=1.1.22 markdown-it=14.5.0 linkify-it=5.0.5 ws=8.23.4 picomatch=2.3.2 tar-fs=3.1.5"
 
 FROM ${BUILDER_IMAGE} AS builder
 
@@ -66,50 +66,77 @@ RUN CC=gcc-10 CXX=g++-10 ./configure --with-intl=full-icu \
     && make -j"${JOBS}" BUILDTYPE=Release \
     && ./out/Release/node -e "if (process.versions.node !== '${NODE_VERSION}' || process.versions.brotli !== '${BROTLI_VERSION}') { console.error(process.versions); process.exit(1); }"
 
-FROM builder AS form-data-builder
+FROM builder AS npm-patch-builder
 
-ARG FORM_DATA_VERSION
+ARG NPM_PATCHES
 
-WORKDIR /tmp/form-data-stage
+WORKDIR /tmp/npm-patch-stage
 RUN set -eu; \
-    if [ -n "${FORM_DATA_VERSION}" ]; then \
+    mkdir -p /tmp/npm-patch-stage; \
+    if [ -n "${NPM_PATCHES}" ]; then \
       export PATH="/build/node/out/Release:${PATH}"; \
       NODE="/build/node/out/Release/node"; \
       NPM="/build/node/deps/npm/bin/npm-cli.js"; \
-      mkdir -p /tmp/form-data-stage/form-data; \
-      "${NODE}" "${NPM}" pack --silent --fetch-retries=5 --fetch-retry-mintimeout=2000 "form-data@${FORM_DATA_VERSION}"; \
-      tar -xzf "form-data-${FORM_DATA_VERSION}.tgz" --strip-components=1 -C /tmp/form-data-stage/form-data; \
-      rm -f "form-data-${FORM_DATA_VERSION}.tgz"; \
-      cd /tmp/form-data-stage/form-data; \
-      "${NODE}" "${NPM}" install --omit=dev --no-audit --no-fund --no-package-lock --ignore-scripts --fetch-retries=5 --fetch-retry-mintimeout=2000; \
-      "${NODE}" -e " \
-        const fs = require('fs'); \
-        const FormData = require('/tmp/form-data-stage/form-data'); \
-        const pkg = require('/tmp/form-data-stage/form-data/package.json'); \
-        if (pkg.version !== '${FORM_DATA_VERSION}') { \
-          console.error('Expected form-data ' + '${FORM_DATA_VERSION}' + ', got ' + pkg.version); \
-          process.exit(1); \
-        } \
-        const src = fs.readFileSync('/tmp/form-data-stage/form-data/lib/form_data.js', 'utf8'); \
-        if (src.includes('Math.random')) { \
-          console.error('FAIL: form_data.js still contains Math.random'); \
-          process.exit(1); \
-        } \
-        const f1 = new FormData(); \
-        const f2 = new FormData(); \
-        if (!f1.getBoundary() || f1.getBoundary() === f2.getBoundary()) { \
-          console.error('FAIL: form-data boundary check failed'); \
-          process.exit(1); \
-        } \
-        f1.append('field', 'value'); \
-        if (!f1.getBuffer().toString('utf8').includes('value')) { \
-          console.error('FAIL: form-data getBuffer check failed'); \
-          process.exit(1); \
-        } \
-        console.log('Verified staged form-data@' + pkg.version + ' boundary=' + f1.getBoundary()); \
-      "; \
-    else \
-      mkdir -p /tmp/form-data-stage; \
+      for spec in ${NPM_PATCHES}; do \
+        case "${spec}" in \
+          *=*) \
+            pkg="${spec%%=*}"; \
+            ver="${spec#*=}"; \
+            ;; \
+          *) \
+            echo "ERROR: invalid NPM_PATCHES entry '${spec}' (expected <pkg>=<ver>)" >&2; \
+            exit 1; \
+            ;; \
+        esac; \
+        if [ -z "${pkg}" ] || [ -z "${ver}" ]; then \
+          echo "ERROR: invalid NPM_PATCHES entry '${spec}' (empty package or version)" >&2; \
+          exit 1; \
+        fi; \
+        stage_dir="/tmp/npm-patch-stage/${pkg}@${ver}"; \
+        echo "=== Staging ${pkg}@${ver} ==="; \
+        cd /tmp/npm-patch-stage; \
+        mkdir -p "${stage_dir}"; \
+        TGZ="$("${NODE}" "${NPM}" pack --silent --fetch-retries=5 --fetch-retry-mintimeout=2000 "${pkg}@${ver}" | tail -n 1)"; \
+        tar -xzf "${TGZ}" --strip-components=1 -C "${stage_dir}"; \
+        rm -f "${TGZ}"; \
+        cd "${stage_dir}"; \
+        DEP_DIR="/tmp/npm-deps-work"; \
+        rm -rf "${DEP_DIR}"; \
+        HAS_DEPS="$("${NODE}" -e " \
+          const fs = require('fs'); \
+          const p = require('./package.json'); \
+          const deps = { ...(p.dependencies || {}) }; \
+          for (const k of Object.keys(p.optionalDependencies || {})) delete deps[k]; \
+          if (Object.keys(deps).length > 0) { \
+            fs.mkdirSync('/tmp/npm-deps-work', { recursive: true }); \
+            fs.writeFileSync('/tmp/npm-deps-work/package.json', JSON.stringify({ name: 'deps-stage', private: true, dependencies: deps })); \
+            console.log('yes'); \
+          } else { \
+            console.log('no'); \
+          } \
+        ")"; \
+        if [ "${HAS_DEPS}" = "yes" ]; then \
+          cd "${DEP_DIR}"; \
+          "${NODE}" "${NPM}" install --omit=dev --omit=optional --no-audit --no-fund --no-package-lock --ignore-scripts --fetch-retries=5 --fetch-retry-mintimeout=2000; \
+          mv "${DEP_DIR}/node_modules" "${stage_dir}/node_modules"; \
+          rm -rf "${DEP_DIR}"; \
+          cd "${stage_dir}"; \
+        fi; \
+        "${NODE}" -e " \
+          const fs = require('fs'); \
+          const path = require('path'); \
+          const pkg = process.argv[1]; \
+          const expected = process.argv[2]; \
+          const dir = process.argv[3]; \
+          const manifest = require(path.join(dir, 'package.json')); \
+          if (manifest.version !== expected) { \
+            console.error('Expected ' + pkg + '@' + expected + ', got ' + manifest.version); \
+            process.exit(1); \
+          } \
+          require(dir); \
+          console.log('Verified staged ' + pkg + '@' + manifest.version); \
+        " "${pkg}" "${ver}" "${stage_dir}"; \
+      done; \
     fi
 
 FROM docker.elastic.co/kibana/kibana:${KIBANA_VERSION}
@@ -118,51 +145,84 @@ ARG KIBANA_VERSION
 ARG NODE_VERSION
 ARG BROTLI_VERSION
 ARG NODE_BIN_PATH=/usr/share/kibana/node/bin/node
-ARG FORM_DATA_VERSION
+ARG NPM_PATCHES
 
-LABEL org.opencontainers.image.title="Kibana ${KIBANA_VERSION} (CVE-2026-111497 / CVE-2025-7783 patched)" \
-      org.opencontainers.image.description="Kibana ${KIBANA_VERSION} with Node.js ${NODE_VERSION} (Google Brotli ${BROTLI_VERSION}, CVE-2026-111497); form-data=${FORM_DATA_VERSION:-unchanged} (CVE-2025-7783)" \
+LABEL org.opencontainers.image.title="Kibana ${KIBANA_VERSION} (Node ${NODE_VERSION}, Brotli ${BROTLI_VERSION}, npm CVE patched)" \
+      org.opencontainers.image.description="Kibana ${KIBANA_VERSION} with Node.js ${NODE_VERSION} (Google Brotli ${BROTLI_VERSION}) and patched npm packages (${NPM_PATCHES:-unchanged})" \
       com.elastic.kibana.version="${KIBANA_VERSION}" \
       org.nodejs.version="${NODE_VERSION}" \
       org.brotli.version="${BROTLI_VERSION}" \
-      org.npmjs.form-data.version="${FORM_DATA_VERSION}"
+      org.npmjs.patched.packages="${NPM_PATCHES}"
 
 COPY --from=builder --chown=kibana:root --chmod=755 /build/node/out/Release/node ${NODE_BIN_PATH}
 
 USER root
-RUN --mount=from=form-data-builder,source=/tmp/form-data-stage,target=/mnt/form-data \
+RUN --mount=from=npm-patch-builder,source=/tmp/npm-patch-stage,target=/mnt/npm-patches \
     set -eu; \
-    if [ -n "${FORM_DATA_VERSION}" ]; then \
-      TARGET_MAJOR="${FORM_DATA_VERSION%%.*}"; \
-      DIRS="$(find /usr/share/kibana -type d -path '*/node_modules/form-data' -prune -print)"; \
-      if [ -z "${DIRS}" ]; then \
-        echo "ERROR: FORM_DATA_VERSION=${FORM_DATA_VERSION} requested, but no node_modules/form-data found under /usr/share/kibana (set FORM_DATA_VERSION=\"\" to skip)" >&2; \
-        exit 1; \
-      fi; \
-      printf '%s\n' "${DIRS}" | while IFS= read -r dir; do \
-        [ -n "${dir}" ] || continue; \
-        CURR_VER="$("${NODE_BIN_PATH}" -p "require('${dir}/package.json').version")"; \
-        CURR_MAJOR="${CURR_VER%%.*}"; \
-        if [ "${CURR_MAJOR}" != "${TARGET_MAJOR}" ]; then \
-          echo "ERROR: refusing to replace ${dir} (${CURR_VER}) with incompatible major version ${FORM_DATA_VERSION}" >&2; \
-          exit 1; \
-        fi; \
-        CMP="$("${NODE_BIN_PATH}" -e " \
-          const parse = v => v.split('-')[0].split('.').map(n => parseInt(n, 10) || 0); \
-          const a = parse(process.argv[1]), b = parse(process.argv[2]); \
-          for (let i = 0; i < 3; i++) { if (a[i] !== b[i]) { console.log(a[i] < b[i] ? -1 : 1); process.exit(0); } } \
-          console.log(0); \
-        " "${CURR_VER}" "${FORM_DATA_VERSION}")"; \
-        if [ "${CMP}" -ge 0 ]; then \
-          echo "Keeping ${dir}: ${CURR_VER} (>= ${FORM_DATA_VERSION})"; \
-          continue; \
-        fi; \
-        rm -rf "${dir}"; \
-        cp -r /mnt/form-data/form-data "${dir}"; \
-        chown -R kibana:root "${dir}"; \
-        chmod -R u=rwX,g=rwX,o=rX "${dir}"; \
-        echo "Patched ${dir}: ${CURR_VER} -> ${FORM_DATA_VERSION}"; \
-      done; \
-    fi
+    "${NODE_BIN_PATH}" -e " \
+      const fs = require('fs'); \
+      const path = require('path'); \
+      const { execFileSync } = require('child_process'); \
+      const nodeVer = process.argv[1]; \
+      const patchSpec = (process.argv[2] || '').trim(); \
+      const kibanaPkgPath = '/usr/share/kibana/package.json'; \
+      const kibanaPkg = JSON.parse(fs.readFileSync(kibanaPkgPath, 'utf8')); \
+      if (kibanaPkg.engines && kibanaPkg.engines.node !== nodeVer) { \
+        const prev = kibanaPkg.engines.node; \
+        kibanaPkg.engines.node = nodeVer; \
+        fs.writeFileSync(kibanaPkgPath, JSON.stringify(kibanaPkg, null, 2) + '\n'); \
+        console.log('Updated ' + kibanaPkgPath + ' engines.node: ' + prev + ' -> ' + nodeVer); \
+      } \
+      execFileSync('chown', ['kibana:root', kibanaPkgPath]); \
+      const parse = v => String(v).split('-')[0].split('.').map(n => parseInt(n, 10) || 0); \
+      const cmp = (a, b) => { \
+        const pa = parse(a), pb = parse(b); \
+        for (let i = 0; i < 3; i++) { if (pa[i] !== pb[i]) return pa[i] < pb[i] ? -1 : 1; } \
+        return 0; \
+      }; \
+      if (patchSpec) { \
+        const specs = patchSpec.split(/\s+/).filter(Boolean).map(spec => { \
+          const eq = spec.indexOf('='); \
+          if (eq <= 0 || eq === spec.length - 1) { \
+            console.error('ERROR: invalid NPM_PATCHES entry: ' + spec); \
+            process.exit(1); \
+          } \
+          const pkg = spec.slice(0, eq); \
+          const ver = spec.slice(eq + 1); \
+          return { pkg, ver, targetMajor: parse(ver)[0] }; \
+        }); \
+        for (let pass = 1; pass <= 3; pass++) { \
+          let changed = 0; \
+          for (const { pkg, ver, targetMajor } of specs) { \
+            const out = execFileSync('find', ['/usr/share/kibana', '-type', 'f', '-path', '*/node_modules/' + pkg + '/package.json'], { encoding: 'utf8' }).trim(); \
+            const dirs = out ? out.split('\n').filter(Boolean).map(f => path.dirname(f)).sort() : []; \
+            let matched = 0; \
+            for (const dir of dirs) { \
+              const pj = path.join(dir, 'package.json'); \
+              if (!fs.existsSync(pj)) continue; \
+              const currVer = JSON.parse(fs.readFileSync(pj, 'utf8')).version; \
+              if (parse(currVer)[0] !== targetMajor) continue; \
+              matched++; \
+              if (cmp(currVer, ver) >= 0) { \
+                if (pass === 1) console.log('Keeping ' + dir + ': ' + currVer + ' (>= ' + ver + ')'); \
+                continue; \
+              } \
+              const src = '/mnt/npm-patches/' + pkg + '@' + ver; \
+              fs.rmSync(dir, { recursive: true, force: true }); \
+              execFileSync('cp', ['-r', src, dir]); \
+              execFileSync('chown', ['-R', 'kibana:root', dir]); \
+              execFileSync('chmod', ['-R', 'u=rwX,g=rwX,o=rX', dir]); \
+              console.log('Patched ' + dir + ': ' + currVer + ' -> ' + ver); \
+              changed++; \
+            } \
+            if (pass === 1 && matched === 0) { \
+              console.error('ERROR: ' + pkg + '=' + ver + ' requested, but no major-' + targetMajor + ' node_modules/' + pkg + ' found under /usr/share/kibana'); \
+              process.exit(1); \
+            } \
+          } \
+          if (changed === 0) break; \
+        } \
+      } \
+    " "${NODE_VERSION}" "${NPM_PATCHES}"
 
 USER kibana
