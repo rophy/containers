@@ -4,7 +4,7 @@ set -euo pipefail
 DEFAULT_KIBANA="${EXPECTED_KIBANA:-7.17.29}"
 DEFAULT_NODE="${EXPECTED_NODE:-20.20.2}"
 DEFAULT_BROTLI="${EXPECTED_BROTLI:-1.1.1}"
-DEFAULT_NPM_PATCHES_VAL="form-data=4.0.7 axios=1.23.0 lodash=4.18.1 handlebars=4.7.10 cross-spawn=7.1.2 basic-ftp=5.3.1 node-forge=1.6.0 js-yaml=3.15.3 js-yaml=4.3.3 brace-expansion=1.1.22 minimatch=3.1.5 joi=17.13.9 linkify-it=5.0.5 markdown-it=14.5.0 ws=8.23.4 picomatch=2.3.2 tar-fs=3.1.5"
+DEFAULT_NPM_PATCHES_VAL="form-data=4.0.7 axios=1.23.0 lodash=4.18.1 handlebars=4.7.10 cross-spawn=7.1.2 basic-ftp=5.3.1 node-forge=1.6.0 js-yaml=3.15.3 js-yaml=4.3.3 brace-expansion=1.1.22 minimatch=3.1.5 linkify-it=5.0.5 markdown-it=14.5.0 ws=8.23.4 picomatch=2.3.2 tar-fs=3.1.5"
 
 if [ "${EXPECTED_NPM_PATCHES+set}" = "set" ]; then
     DEFAULT_NPM_PATCHES="${EXPECTED_NPM_PATCHES}"
@@ -155,7 +155,7 @@ const { execFileSync } = require("child_process");
 
 const TRACKED = [
   "form-data", "axios", "lodash", "handlebars", "cross-spawn", "basic-ftp",
-  "node-forge", "js-yaml", "brace-expansion", "minimatch", "joi",
+  "node-forge", "js-yaml", "brace-expansion", "minimatch",
   "linkify-it", "markdown-it", "ws", "picomatch", "tar-fs"
 ];
 const expectedSpec = (process.env.EXPECTED_NPM_PATCHES || "").trim();
@@ -200,8 +200,6 @@ function vulnReason(pkg, ver) {
     if ((maj === 3 && cmp(ver, "3.1.4") < 0) || (maj === 5 && cmp(ver, "5.1.8") < 0) || (maj === 9 && cmp(ver, "9.0.7") < 0)) {
       return "CVE-2026-26996 / CVE-2026-27903 / CVE-2026-27904 (fixed in 3.1.4+, 5.1.8+, 9.0.7+)";
     }
-  } else if (pkg === "joi") {
-    if (maj === 17 && cmp(ver, "17.13.9") < 0) return "CVE-2026-92599 / CVE-2026-118772 (fixed in 17.13.9+)";
   } else if (pkg === "linkify-it") {
     if (maj === 5 && cmp(ver, "5.0.2") < 0) return "CVE-2026-48801 / CVE-2026-59887 (fixed in 5.0.2+)";
   } else if (pkg === "markdown-it") {
@@ -303,8 +301,6 @@ function smokeTest(pkg, dir) {
   } else if (pkg === "minimatch") {
     const mm = typeof mod === "function" ? mod : mod.minimatch;
     if (!mm || !mm("foo.js", "*.js")) throw new Error("minimatch failed");
-  } else if (pkg === "joi") {
-    if (mod.string().validate("ok").error) throw new Error("joi.string failed");
   } else if (pkg === "linkify-it") {
     if (typeof mod !== "function" || !new mod().test("https://example.com")) throw new Error("linkify-it failed");
   } else if (pkg === "markdown-it") {
@@ -442,6 +438,27 @@ if ! echo "${KIBANA_VER_OUT}" | grep -Fxq -- "${EXPECTED_KIBANA}"; then
 fi
 echo "PASS: kibana --version check OK"
 
+docker run --rm --entrypoint "${NODE_BIN}" "${IMAGE_TAG}" -e '
+const fs = require("fs");
+const taskPath = "/usr/share/kibana/x-pack/plugins/task_manager/server/task.js";
+if (!fs.existsSync(taskPath)) {
+  console.log("INFO: task_manager server task.js not present; skipping taskDefinitionSchema check");
+  process.exit(0);
+}
+const { taskDefinitionSchema } = require(taskPath);
+const joiVer = require("/usr/share/kibana/node_modules/joi/package.json").version;
+const res = taskDefinitionSchema.validate({
+  type: "x",
+  title: "T",
+  timeout: "10m",
+  createTaskRunner: () => ({}),
+});
+if (res && res.error) {
+  throw res.error;
+}
+console.log("PASS: taskDefinitionSchema check OK (joi@" + joiVer + ")");
+'
+
 if [ -n "${ELASTICSEARCH_HOSTS:-}" ]; then
     echo "ELASTICSEARCH_HOSTS is set (${ELASTICSEARCH_HOSTS}); running live /api/status smoke test..."
     CONTAINER_ID="$(docker create \
@@ -472,6 +489,13 @@ if [ -n "${ELASTICSEARCH_HOSTS:-}" ]; then
         docker logs "${CONTAINER_ID}" || true
         exit 1
     fi
+    LIVE_LOGS="$(docker logs "${CONTAINER_ID}" 2>&1 || true)"
+    if echo "${LIVE_LOGS}" | grep -Fq "Could not sanitize task definitions"; then
+        echo "FAIL: container log contains 'Could not sanitize task definitions'"
+        echo "${LIVE_LOGS}" | grep -F "Could not sanitize task definitions" | head -n 10
+        exit 1
+    fi
+    echo "PASS: live container logs contain no task definition sanitization errors"
 else
     echo "INFO: Skipping live /api/status smoke test (ELASTICSEARCH_HOSTS is unset)."
 fi

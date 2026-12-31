@@ -21,7 +21,7 @@
 | **`js-yaml` (3.x / 4.x)** | npm | `3.14.1` / `4.1.0` | **`3.15.3` / `4.3.3`** | `CVE-2026-59869`, `CVE-2026-84375`, `GHSA-5p4m-2wfm-xmqj`（雙 major，6 個 HIGH） |
 | **`brace-expansion`** | npm | `1.1.12` | **`1.1.22`** | `CVE-2026-13149`..`CVE-2026-102278`（5 個 HIGH） |
 | **`minimatch`** | npm | `3.1.2` | **`3.1.5`** | `CVE-2026-26996`, `CVE-2026-27903`, `CVE-2026-27904`（3 個 HIGH） |
-| **`joi`** | npm | `17.7.1` | **`17.13.9`** | `CVE-2026-92599`, `CVE-2026-118772`（2 個 HIGH） |
+| **`joi`** | npm | `17.7.1` | 保留 | 接受風險（`CVE-2026-92599`, `CVE-2026-118772`；`joi >= 17.13.2` 破壞 Task Manager `taskDefinitionSchema`，見 §5.3） |
 | **`linkify-it`** | npm | `5.0.0` | **`5.0.5`** | `CVE-2026-48801`, `CVE-2026-59887`（2 個 HIGH） |
 | **`markdown-it`** | npm | `14.1.0` | **`14.5.0`** | `CVE-2026-111758`, `CVE-2026-111759`（2 個 HIGH） |
 | **`ws`** | npm | `8.18.2` | **`8.23.4`** | `CVE-2026-48779`, `CVE-2026-140009`（2 個 HIGH） |
@@ -32,14 +32,14 @@
 
 | 項目 | 數值 |
 | --- | --- |
-| 驗證時間 | `2026-12-30T17:08:01+08:00`（`2026-12-30T09:08:01Z`） |
+| 驗證時間 | `2026-12-31T20:38:03+08:00`（`2026-12-31T12:38:03Z`） |
 | 目標映像檔（本地建置） | `kibana:7.17.29-node-20.20.2-brotli-1.1.1-patched` |
 | CI 推送命名規則（GHCR） | `ghcr.io/<owner>/containers/kibana:YYYYMMDD-<sha>`（依 `.github/workflows/container-build.yaml`） |
 | 基底映像檔 | `docker.elastic.co/kibana/kibana:7.17.29`（`sha256:7260d867c2513154817d1709bdb17e8bc6bfe5e00c85e10556d2be0f71309bcf`） |
 | 目標架構 / 作業系統 | `linux/amd64`（Ubuntu 20.04.6 LTS `focal`） |
 | Node.js 原始碼版本 | `v20.20.2`（`node-v20.20.2.tar.xz`，SHA256 `7aeeacdb858299e09a3e0510d4bb8b266923894a9e3ac0058ba89d4ecf4a4cca`） |
 | 修補 Brotli 版本 | Google Brotli `v1.1.1`（僅替換 `deps/brotli/c`，保留 Node.js `deps/brotli/brotli.gyp`） |
-| 本地快速驗證說明 | 以官方 `node-v20.20.2-linux-x64.tar.xz`（含 Brotli `1.1.0`）搭配正式 `kibana/Dockerfile` 之 `npm-patch-builder` 與 final stage 逐字建置（`kibana:7.17.29-node-20.20.2-fast-verify`，`sha256:f089adf12e9235ae51502fcd5f69c60ee84c32302b337ccba30bf2b49e244627`，`1.6GB`，17 項套件 staging 僅 `26s`）；完整 `Node 20.20.2 + Brotli 1.1.1` 原始碼編譯由 `kibana/Dockerfile` 與上游 CI 執行。 |
+| 本地快速驗證說明 | 以官方 `node-v20.20.2-linux-x64.tar.xz`（含 Brotli `1.1.0`）搭配正式 `kibana/Dockerfile` 之 `npm-patch-builder` 與 final stage 逐字建置（`kibana:7.17.29-node-20.20.2-fast-verify`，`sha256:ebf33bd09db8729c7a3391312aedce8b17db2883a8043178adc48454ed7bef7b`，`1.59GB` / `1594213581` bytes，16 項套件 staging 僅 `16.5s`）；完整 `Node 20.20.2 + Brotli 1.1.1` 原始碼編譯由 `kibana/Dockerfile` 與上游 CI 執行。 |
 | 建置用 Ubuntu Mirror | `http://free.nchc.org.tw/ubuntu`（可透過 `UBUNTU_MIRROR` 覆寫；本地使用 `http://ubuntu.cs.nycu.edu.tw/ubuntu` + `--network=host`） |
 
 ---
@@ -49,9 +49,9 @@
 | 目標版本 | Node Binary 路徑 | Node 修補 | Brotli 修補 | 自動計算之 `NPM_PATCHES` |
 | --- | --- | --- | --- | --- |
 | **`8.19.9`** | —（Track A） | 官方升至 **`8.19.26`** | 官方已修補 | 升級後依 §3.1 指令另案檢核 |
-| **`8.18.2`** | `/usr/share/kibana/node/glibc-217/bin/node` | `20.18.2` → `20.20.2` | `1.1.0` → `1.1.1` | 20 項（含多 major `js-yaml` `3+4`、`brace-expansion` `1+2`、`minimatch` `3+5+9`） |
-| **`7.17.29`** | `/usr/share/kibana/node/bin/node` | `20.19.2` → `20.20.2` | `1.1.0` → `1.1.1` | 17 項（含雙 major `js-yaml` `3+4`） |
-| **`7.17.26`** | `/usr/share/kibana/node/bin/node` | `20.15.1` → `20.20.2` | `1.1.0` → `1.1.1` | 17 項（含雙 major `js-yaml` `3+4`） |
+| **`8.18.2`** | `/usr/share/kibana/node/glibc-217/bin/node` | `20.18.2` → `20.20.2` | `1.1.0` → `1.1.1` | 19 項（含多 major `js-yaml` `3+4`、`brace-expansion` `1+2`、`minimatch` `3+5+9`） |
+| **`7.17.29`** | `/usr/share/kibana/node/bin/node` | `20.19.2` → `20.20.2` | `1.1.0` → `1.1.1` | 16 項（含雙 major `js-yaml` `3+4`） |
+| **`7.17.26`** | `/usr/share/kibana/node/bin/node` | `20.15.1` → `20.20.2` | `1.1.0` → `1.1.1` | 16 項（含雙 major `js-yaml` `3+4`） |
 | **`7.17.1`** | `/usr/share/kibana/node/bin/node` | `16.13.2`（維持） | `1.0.9` → `1.0.10` | 12 項（無 `form-data` / `basic-ftp`；`markdown-it=12.3.2` 已最新） |
 
 ### 關鍵實作設計
@@ -100,11 +100,12 @@ docker run --rm --entrypoint /bin/bash docker.elastic.co/kibana/kibana:8.19.26 -
 | 映像檔 | CRITICAL | HIGH | 總計 |
 | --- | ---: | ---: | ---: |
 | **修補前**（`ghcr.io/rophy/containers/kibana:20261229-021782b`） | `6` | `107` | `113` |
-| **修補後**（`kibana:7.17.29-node-20.20.2-fast-verify`） | **`1`** | **`38`** | **`39`** |
-| **差異** | **`-5`** | **`-69`** | **`-74`（新增弱點：`0`）** |
+| **修補後**（`kibana:7.17.29-node-20.20.2-fast-verify`） | **`1`** | **`40`** | **`41`** |
+| **差異** | **`-5`** | **`-67`** | **`-72`（新增弱點：`0`）** |
 
-剩餘 39 個（皆屬跨 major 或上游無修補版，不強制替換以避免破壞相容性）：
+剩餘 41 個（皆屬跨 major、同 major 不相容或上游無修補版，不強制替換以避免破壞相容性）：
 - **跨 major（37 個）**：`tar@6.2.1`（1 CRITICAL `CVE-2026-59873` + 21 HIGH）、`nodemailer@6.9.9`（5 HIGH）、`@hapi/content@5.0.2`（3 HIGH）、`domutils@3.0.1`（2 HIGH）、`basic-ftp@5.3.1`（1 HIGH `CVE-2026-102990` → `6.2.1`）、`decode-uri-component@0.2.2`（1 HIGH）、`ip-address@9.0.5`（1 HIGH）、`js-cookie@2.2.1`（1 HIGH）、`parse5@7.1.2`（1 HIGH）。
+- **同 major 不相容 / 接受風險（2 個）**：`joi@17.7.1`（2 HIGH：`CVE-2026-92599`, `CVE-2026-118772`；見 §5.3）。
 - **上游無修補（2 個）**：`extract-zip@2.0.1`（2 HIGH）。
 
 ### 4.2 `verify.sh` 實測輸出（`kibana:7.17.29-node-20.20.2-fast-verify`，本地 test-only 放寬 prebuilt Brotli `1.1.0`）
@@ -117,7 +118,7 @@ sed 's/1\.1\.0|1\.2\.0/1.2.0/' ./kibana/verify.sh | bash -s -- kibana:7.17.29-no
 
 ```text
 === Verifying kibana:7.17.29-node-20.20.2-fast-verify ===
-Expected: Kibana=7.17.29, Node=20.20.2, Brotli=1.1.0, npm-patches=form-data=4.0.7 axios=1.23.0 lodash=4.18.1 handlebars=4.7.10 cross-spawn=7.1.2 basic-ftp=5.3.1 node-forge=1.6.0 js-yaml=3.15.3 js-yaml=4.3.3 brace-expansion=1.1.22 minimatch=3.1.5 joi=17.13.9 linkify-it=5.0.5 markdown-it=14.5.0 ws=8.23.4 picomatch=2.3.2 tar-fs=3.1.5
+Expected: Kibana=7.17.29, Node=20.20.2, Brotli=1.1.0, npm-patches=form-data=4.0.7 axios=1.23.0 lodash=4.18.1 handlebars=4.7.10 cross-spawn=7.1.2 basic-ftp=5.3.1 node-forge=1.6.0 js-yaml=3.15.3 js-yaml=4.3.3 brace-expansion=1.1.22 minimatch=3.1.5 linkify-it=5.0.5 markdown-it=14.5.0 ws=8.23.4 picomatch=2.3.2 tar-fs=3.1.5
 Node binary: /usr/share/kibana/node/bin/node
 
 --- [1/6] Node, Brotli & engines.node version check ---
@@ -150,7 +151,6 @@ PASS: js-yaml@3.15.3 (/usr/share/kibana/node_modules/js-yaml)
 PASS: brace-expansion@1.1.22 (/usr/share/kibana/node_modules/brace-expansion)
 PASS: brace-expansion@1.1.22 (/usr/share/kibana/node_modules/minimatch/node_modules/brace-expansion)
 PASS: minimatch@3.1.5 (/usr/share/kibana/node_modules/minimatch)
-PASS: joi@17.13.9 (/usr/share/kibana/node_modules/joi)
 PASS: linkify-it@5.0.5 (/usr/share/kibana/node_modules/linkify-it)
 PASS: linkify-it@5.0.5 (/usr/share/kibana/node_modules/markdown-it/node_modules/linkify-it)
 PASS: markdown-it@14.5.0 (/usr/share/kibana/node_modules/markdown-it)
@@ -171,6 +171,7 @@ PASS: no build tools found in final image
 PASS: node_version_validator.js exited 0
 kibana --version: ... 7.17.29
 PASS: kibana --version check OK
+PASS: taskDefinitionSchema check OK (joi@17.7.1)
 INFO: Skipping live /api/status smoke test (ELASTICSEARCH_HOSTS is unset).
 
 === All checks PASSED for kibana:7.17.29-node-20.20.2-fast-verify ===
@@ -187,11 +188,16 @@ INFO: Skipping live /api/status smoke test (ELASTICSEARCH_HOSTS is unset).
 ## 5. 弱點掃描器豁免 / False Positive 說明
 
 ### 5.1 自動解除通報（不需豁免）
-- `CVE-2025-55130`（Node.js `20.20.2`）及 §1 列出之全部 16 個 npm 套件（Trivy 已驗證從 113 降至 39，新增 0）。
+- `CVE-2025-55130`（Node.js `20.20.2`）及 §1 列出已修補之 15 個 npm 套件（Trivy 已驗證從 113 降至 41，新增 0）。
 
 ### 5.2 仍可能誤報或需獨立豁免（`CVE-2026-111497`）
 - **Kibana 版本字串**（`7.17.29`）：位於官方修補線（`8.19.24+`）之外，掃描器無法得知 Node.js 靜態編入的 Brotli 已換為 `1.1.1`。
 - **OS 層 `libbrotli1`（`1.0.7-6ubuntu0.1`）**：保留以維持 `libcurl4` / `curl` 可用。經 `ldd` 確認 **Node.js binary 未動態連結 `libbrotli1`**；若掃描器額外通報，請列為獨立豁免項目。
+
+### 5.3 接受風險（`joi@17.7.1`：`CVE-2026-92599`, `CVE-2026-118772`）
+- `joi@17.13.2` 起變更 `lib/types/keys.js` 中 `unknown` / `stripUnknown` 行為，導致 Kibana 7.17.29 Task Manager 之 `taskDefinitionSchema` 驗證失敗（`[createTaskRunner]: definition for this key is missing`），所有 task type 無法註冊（`/api/status` 仍回 `200`）。
+- 上述兩個 ReDoS HIGH CVE 僅在 `17.13.7` / `17.13.9`（及 `18.2.6` / `18.3.1`）起修補，**`17.x` 無任何同時修補且相容 Kibana 7.17.29 之版本**。
+- 因此保留官方內建 `joi@17.7.1`，列為接受風險，並於 `kibana/verify.sh` 加入離線 `taskDefinitionSchema.validate()` 與 live `Could not sanitize task definitions` 日誌檢查。
 
 ---
 

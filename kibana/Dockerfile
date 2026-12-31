@@ -3,7 +3,7 @@ ARG BUILDER_IMAGE=ubuntu:20.04
 ARG NODE_VERSION=20.20.2
 ARG BROTLI_VERSION=1.1.1
 ARG NODE_BIN_PATH=/usr/share/kibana/node/bin/node
-ARG NPM_PATCHES="form-data=4.0.7 axios=1.23.0 lodash=4.18.1 handlebars=4.7.10 cross-spawn=7.1.2 basic-ftp=5.3.1 node-forge=1.6.0 js-yaml=3.15.3 js-yaml=4.3.3 brace-expansion=1.1.22 minimatch=3.1.5 joi=17.13.9 linkify-it=5.0.5 markdown-it=14.5.0 ws=8.23.4 picomatch=2.3.2 tar-fs=3.1.5"
+ARG NPM_PATCHES="form-data=4.0.7 axios=1.23.0 lodash=4.18.1 handlebars=4.7.10 cross-spawn=7.1.2 basic-ftp=5.3.1 node-forge=1.6.0 js-yaml=3.15.3 js-yaml=4.3.3 brace-expansion=1.1.22 minimatch=3.1.5 linkify-it=5.0.5 markdown-it=14.5.0 ws=8.23.4 picomatch=2.3.2 tar-fs=3.1.5"
 
 FROM ${BUILDER_IMAGE} AS builder
 
@@ -184,8 +184,6 @@ RUN set -eu; \
           } else if (pkg === 'minimatch') { \
             const mm = typeof mod === 'function' ? mod : mod.minimatch; \
             if (!mm || !mm('foo.js', '*.js')) throw new Error('minimatch failed'); \
-          } else if (pkg === 'joi') { \
-            if (mod.string().validate('ok').error) throw new Error('joi.string failed'); \
           } else if (pkg === 'linkify-it') { \
             if (typeof mod !== 'function' || !new mod().test('https://example.com')) throw new Error('linkify-it failed'); \
           } else if (pkg === 'markdown-it') { \
